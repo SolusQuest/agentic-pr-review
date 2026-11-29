@@ -982,21 +982,20 @@ internal sealed class ActionHostComposition
         }
         catch (OperationCanceledException)
         {
-            return Failure(
-                launch,
-                journal.CancellationStatus,
-                StateWasAccessed: journal.HasCurrentRunActivity);
+            var status = journal.CancellationStatus;
+            if (status == ActionHostStatus.OutcomeAmbiguous)
+                dependencies.StateConflictTrace?.RecordReconciliation(StateReconciliationStage.OwnedCancellation);
+            return Failure(launch, status, StateWasAccessed: journal.HasCurrentRunActivity);
         }
         catch (Exception exception) when (IsNonFatal(exception))
         {
-            return Failure(
-                launch,
-                journal.HasCurrentRunActivity &&
-                    journal.LatestResolution ==
-                        ActionHostOperationResolution.Unresolved
+            var status = journal.HasCurrentRunActivity &&
+                journal.LatestResolution == ActionHostOperationResolution.Unresolved
                     ? ActionHostStatus.OutcomeAmbiguous
-                    : ActionHostStatus.InternalFailure,
-                StateWasAccessed: journal.HasCurrentRunActivity);
+                    : ActionHostStatus.InternalFailure;
+            if (status == ActionHostStatus.OutcomeAmbiguous)
+                dependencies.StateConflictTrace?.RecordReconciliation(StateReconciliationStage.OwnedException);
+            return Failure(launch, status, StateWasAccessed: journal.HasCurrentRunActivity);
         }
         finally
         {

@@ -88,11 +88,96 @@ internal enum StateConflictReason
     Unknown,
 }
 
+internal enum StateReconciliationStage
+{
+    Unclassified,
+    StickyReadback,
+    PublicationResultCandidate,
+    PublicationResultOwnership,
+    PublicationResultPrepare,
+    PublicationResultPersist,
+    PublicationResultCleanup,
+    RecoveryCleanup,
+    RecoveryIntent,
+    AcceptanceCandidate,
+    AcceptanceOwnership,
+    AcceptancePrepare,
+    AcceptanceRecoveryPrepare,
+    AcceptanceRecoveryPersist,
+    AcceptanceRecoveryBind,
+    AcceptancePredecessor,
+    AcceptanceFinalOwnership,
+    AcceptanceExactHead,
+    AcceptanceEvidence,
+    AcceptanceReceipt,
+    OwnedCancellation,
+    OwnedException,
+}
+
+internal enum StateReconciliationDetail
+{
+    NoDetail,
+    StickyCancelled,
+    StickyDeadline,
+    StickyDenied,
+    StickyIncomplete,
+    LocatorCoverage,
+    LocatorSelection,
+    LocatorFinalReadback,
+    LineageRefresh,
+    ReceiptObservation,
+    ExactHeadUnavailable,
+    ExactHeadCancelled,
+    ExactHeadInvalid,
+    ExactHeadDenied,
+    ExactHeadRateLimited,
+    ExactHeadDeadline,
+    ExactHeadTransport,
+}
+
 // Optional preview-only observer. No inputs, payloads, keys or authority are retained.
-internal sealed class StateConflictTrace
+internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
 {
     private readonly object gate = new();
     private (StateConflictStage Stage, StateConflictReason Reason)? first;
+    private (StateReconciliationStage Stage, StateReconciliationDetail Detail, StateReconciliationTerminal? Terminal)? reconciliation;
+    private StateReconciliationDetail detail;
+    private StateReconciliationTerminal? terminal;
+
+    internal void BeginReconciliationStep()
+    {
+        lock (gate)
+        {
+            detail = StateReconciliationDetail.NoDetail;
+            terminal = null;
+        }
+    }
+
+    internal void NoteReconciliation(StateReconciliationDetail value, StateReconciliationTerminal? outcome = null)
+    {
+        lock (gate)
+        {
+            detail = value;
+            terminal = outcome;
+        }
+    }
+
+    void IStateReconciliationDiagnosticSink.Write(StateReconciliationDiagnostic diagnostic)
+    {
+        lock (gate)
+            if (detail != StateReconciliationDetail.NoDetail)
+                terminal = diagnostic.Terminal;
+    }
+
+    internal void RecordReconciliation(StateReconciliationStage stage)
+    {
+        lock (gate) reconciliation ??= (stage, detail, terminal);
+    }
+
+    internal (StateReconciliationStage Stage, StateReconciliationDetail Detail, StateReconciliationTerminal? Terminal) ReadReconciliation()
+    {
+        lock (gate) return reconciliation ?? (StateReconciliationStage.Unclassified, StateReconciliationDetail.NoDetail, null);
+    }
 
     internal void Record(StateConflictStage stage, StateConflictReason reason)
     {

@@ -1,7 +1,9 @@
+using AgenticPrReview.Runtime.Host.State;
 using AgenticPrReview.Runtime.ActionHostTrustedProofPayload;
 using AgenticPrReview.Runtime.ActionHost;
 using AgenticPrReview.Runtime.ActionHost.Authorization;
 using AgenticPrReview.Runtime.ActionHost.Contracts;
+using AgenticPrReview.Runtime.Host.State.Locator;
 using AgenticPrReview.Runtime.Host.State.OpaqueStore;
 using AgenticPrReview.Runtime.Tests.Agent.Loop;
 using AgenticPrReview.Runtime.Tests.Host.Action.Authorization;
@@ -97,6 +99,81 @@ public sealed partial class ActionHostCompositionTests
         // A known committed sticky write without accepted state preserves the
         // existing cancellation result; it must not become a clean review.
         Assert.Equal(accepted ? ActionHostStatus.Reviewed : ActionHostStatus.InternalFailure, completion.Status);
+    }
+
+    [Theory]
+    [InlineData("success")]
+    [InlineData("not-committed")]
+    [InlineData("outcome-unknown")]
+    public async Task PostPublicationTraceDoesNotChangeAcceptanceOrMutationCounts(string outcome)
+    {
+        OpaqueStoreMutationState? failure = outcome switch
+        {
+            "not-committed" => OpaqueStoreMutationState.NotCommitted,
+            "outcome-unknown" => OpaqueStoreMutationState.OutcomeUnknown,
+            _ => null,
+        };
+        async Task<(ActionHostStatus Status, int Uploads, int Deletes, int Retained)> RunAsync(StateConflictTrace? trace)
+        {
+            var scenario = ActionHostAuthorizationScenario.Valid(ActionHostAuthorizationRoute.WorkflowDispatch);
+            var launch = FullLaunch(scenario.Launch);
+            var github = new FullPathGitHubFactory(scenario.Transport.PullRequest);
+            var store = FullPathStore(launch);
+            var publisher = SuccessfulPublisher(79);
+            var resultUpload = 0;
+            var failedUploads = 0;
+            var addedResultObjects = 0;
+            var priorObjects = store.Objects;
+            store.AfterUpload = (request, call) =>
+            {
+                if (publisher.Transport.Bodies.Count == 0) return;
+
+                if (resultUpload == 0)
+                {
+                    // The first upload after the sticky write prepares the result anchor.
+                    resultUpload = call + 1;
+                    if (failure is not { } mutationState) return;
+
+                    priorObjects = store.Objects;
+                    store.FailUploadOnUploadCall = resultUpload;
+                    store.ScheduledUploadMutationState = mutationState;
+                    store.ScheduledUploadFailure = mutationState == OpaqueStoreMutationState.OutcomeUnknown
+                        ? OpaqueStoreFailure.OutcomeUnknown
+                        : OpaqueStoreFailure.Io;
+                    if (mutationState == OpaqueStoreMutationState.OutcomeUnknown)
+                        store.HideFailedUploadForNextLists = 128;
+                }
+                else if (call == resultUpload && failure.HasValue)
+                {
+                    failedUploads++;
+                    addedResultObjects = store.Objects.Count(item =>
+                        item.Reference.Name == request.Name &&
+                        !priorObjects.Any(prior => prior.Reference == item.Reference));
+                }
+            };
+            var completion = await new CurrentHostTestComposition(new ActionHostCompositionDependencies(
+                scenario.EventReader, scenario.Factory, github, github, new FullPathStateDependencies(store, github),
+                publisher, new FullPathProviderFactory(), new FrozenLocatorTimeProvider(LocatorTestData.Now), StagingPath,
+                stateReconciliationDiagnosticSink: trace, stateConflictTrace: trace))
+                .RunAsync(launch, default);
+
+            Assert.Single(publisher.Transport.Bodies);
+            Assert.Equal(!failure.HasValue, completion.Summary.StateDisposition == ActionHostStateDisposition.Accepted);
+            Assert.True(resultUpload > 0);
+            Assert.Equal(failure.HasValue ? 1 : 0, failedUploads);
+            Assert.Equal(failure == OpaqueStoreMutationState.OutcomeUnknown ? 1 : 0, addedResultObjects);
+            if (failure.HasValue) Assert.Equal(resultUpload, store.UploadCalls);
+            return (completion.Status, store.UploadCalls, store.DeleteCalls, store.Objects.Length);
+        }
+
+        var trace = new StateConflictTrace();
+        var observed = await RunAsync(trace);
+        Assert.Equal(await RunAsync(null), observed);
+        Assert.Equal(failure.HasValue ? ActionHostStatus.OutcomeAmbiguous : ActionHostStatus.Reviewed, observed.Status);
+        Assert.Equal(
+            (failure.HasValue ? StateReconciliationStage.PublicationResultPersist : StateReconciliationStage.Unclassified,
+                StateReconciliationDetail.NoDetail, (StateReconciliationTerminal?)null),
+            trace.ReadReconciliation());
     }
 
     [Theory]

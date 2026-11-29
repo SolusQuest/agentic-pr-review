@@ -417,6 +417,8 @@ internal sealed partial class RetainedStateTransactionAuthority : IDisposable
             return RetainedStateTransactionCodes.Ready;
         }
 
+        var preview = diagnosticSink as StateConflictTrace;
+        preview?.NoteReconciliation(StateReconciliationDetail.LocatorCoverage);
         var resolved = await new LocatorRootService(
                 store,
                 currentKeys,
@@ -437,6 +439,7 @@ internal sealed partial class RetainedStateTransactionAuthority : IDisposable
         }
 
         Interlocked.Exchange(ref locator, resolved.Context)?.Dispose();
+        preview?.BeginReconciliationStep();
         return RetainedStateTransactionCodes.Ready;
     }
 
@@ -543,6 +546,8 @@ internal sealed partial class RetainedStateTransactionAuthority : IDisposable
             return RetainedStateTransactionCodes.AccessDenied;
         }
 
+        var preview = diagnosticSink as StateConflictTrace;
+        preview?.NoteReconciliation(StateReconciliationDetail.LineageRefresh);
         var refreshed = await new LineageService(
                 store,
                 new FrozenTimeProvider(trustedNowUnixSeconds, timeProvider),
@@ -561,8 +566,12 @@ internal sealed partial class RetainedStateTransactionAuthority : IDisposable
         }
 
         Interlocked.Exchange(ref lineage, refreshed.Context)?.Dispose();
+        preview?.BeginReconciliationStep();
         return RetainedStateTransactionCodes.Ready;
     }
+
+    internal void NoteReceiptObservation() =>
+        (diagnosticSink as StateConflictTrace)?.NoteReconciliation(StateReconciliationDetail.ReceiptObservation);
 
     internal bool TryCreatePersistence(
         RetainedStateAuthorityLease lease,

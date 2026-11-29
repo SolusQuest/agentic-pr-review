@@ -259,6 +259,7 @@ internal sealed class ActionHostCoordinator
             iteration < MaximumConvergenceIterations;
             iteration++)
         {
+            conflictTrace?.BeginReconciliationStep();
             var classificationToken = journal.PhaseToken;
             using var evaluation = await recovery.ClassifyBeforeProviderAsync(
                     launch.Inputs.GitHubToken!,
@@ -273,7 +274,7 @@ internal sealed class ActionHostCoordinator
             if (classificationToken.IsCancellationRequested &&
                 (evaluation.Decision.Action != PublicationRecoveryAction.Conflict ||
                  (evaluation.Observation is null && journal.HasCurrentRunActivity)))
-                return Failure(launch, journal.CancellationStatus);
+                return CancellationFailure(launch, conflictTrace);
             journal.EnterRecoveryPhase(evaluation.Decision.Action);
             var observation = evaluation.Observation;
             var progressKey = string.Concat(
@@ -304,7 +305,7 @@ internal sealed class ActionHostCoordinator
                 {
                     if (journal.ObserveCancellation(cancellationToken))
                     {
-                        return Failure(launch, journal.CancellationStatus);
+                        return CancellationFailure(launch, conflictTrace);
                     }
 
                     RetainedStateTransactionResult<RetainedStatePreparedCandidate> preparedResult;
@@ -334,7 +335,7 @@ internal sealed class ActionHostCoordinator
                             cancellationToken,
                             out var candidatePersistenceOperation))
                     {
-                        return Failure(launch, journal.CancellationStatus);
+                        return CancellationFailure(launch, conflictTrace);
                     }
 
                     RetainedStateTransactionResult<RetainedStatePersistedCandidate>
@@ -368,7 +369,7 @@ internal sealed class ActionHostCoordinator
                     if (cancellingBeforeIntent &&
                         !candidateCommittedThisRun)
                     {
-                        return Failure(launch, journal.CancellationStatus);
+                        return CancellationFailure(launch, conflictTrace);
                     }
 
                     if (!journal.TryBeginBusinessOperation(
@@ -378,7 +379,7 @@ internal sealed class ActionHostCoordinator
                             allowReconciliation: cancellingBeforeIntent &&
                                 candidateCommittedThisRun))
                     {
-                        return Failure(launch, journal.CancellationStatus);
+                        return CancellationFailure(launch, conflictTrace);
                     }
 
                     using var admittedCleanup = cleanupOperation!;
@@ -427,7 +428,7 @@ internal sealed class ActionHostCoordinator
                     if (cancellingBeforeIntent &&
                         !candidateCommittedThisRun)
                     {
-                        return Failure(launch, journal.CancellationStatus);
+                        return CancellationFailure(launch, conflictTrace);
                     }
 
                     if (!journal.TryBeginBusinessOperation(
@@ -437,7 +438,7 @@ internal sealed class ActionHostCoordinator
                             allowReconciliation: cancellingBeforeIntent &&
                                 candidateCommittedThisRun))
                     {
-                        return Failure(launch, journal.CancellationStatus);
+                        return CancellationFailure(launch, conflictTrace);
                     }
 
                     using var admittedIntent = intentOperation!;
@@ -471,13 +472,13 @@ internal sealed class ActionHostCoordinator
                                 receipt: null,
                                 BoundedGitHubPublisherOutcome
                                     .CancelledBeforeSend,
-                                StickyPublicationReason.Cancelled)
+                                StickyPublicationReason.Cancelled, conflictTrace)
                             .ConfigureAwait(false);
                         using var persistedFailure = failureResult.Record;
                         if (persistedFailure is null)
                         {
                             return StateFailure(launch, conflictTrace, StateConflictStage.PublicationResult,
-                                failureResult.Code, P5WriteStatus(failureResult.Code));
+                                failureResult.Code, P5WriteStatus(failureResult.Code), failureResult.Stage);
                         }
 
                         journal.RecordTransactionAdvance();
@@ -513,13 +514,13 @@ internal sealed class ActionHostCoordinator
                                         receipt: null,
                                         BoundedGitHubPublisherOutcome
                                             .CancelledBeforeSend,
-                                        StickyPublicationReason.Cancelled)
+                                        StickyPublicationReason.Cancelled, conflictTrace)
                                     .ConfigureAwait(false);
                             using var persistedFailure = failureResult.Record;
                             if (persistedFailure is null)
                             {
                                 return StateFailure(launch, conflictTrace, StateConflictStage.PublicationResult,
-                                    failureResult.Code, P5WriteStatus(failureResult.Code));
+                                    failureResult.Code, P5WriteStatus(failureResult.Code), failureResult.Stage);
                             }
 
                             journal.RecordTransactionAdvance();
@@ -542,13 +543,13 @@ internal sealed class ActionHostCoordinator
                                 BoundedGitHubPublisherOutcome.OutcomeUnknown,
                             sticky.Result?.Reason ??
                                 StickyPublicationReason
-                                    .ReconciliationIncomplete)
+                                    .ReconciliationIncomplete, conflictTrace)
                         .ConfigureAwait(false);
                     using var persisted = persistence.Record;
                     if (persisted is null)
                     {
                         return StateFailure(launch, conflictTrace, StateConflictStage.PublicationResult,
-                            persistence.Code, P5WriteStatus(persistence.Code));
+                            persistence.Code, P5WriteStatus(persistence.Code), persistence.Stage);
                     }
 
                     journal.RecordTransactionAdvance();
@@ -572,7 +573,7 @@ internal sealed class ActionHostCoordinator
                         !candidateCommittedThisRun &&
                         !initialResultCommittedThisRun)
                     {
-                        return Failure(launch, journal.CancellationStatus);
+                        return CancellationFailure(launch, conflictTrace);
                     }
 
                     if (journal.ObserveCancellation(cancellationToken))
@@ -637,13 +638,13 @@ internal sealed class ActionHostCoordinator
                                 receipt: null,
                                 BoundedGitHubPublisherOutcome
                                     .CancelledBeforeSend,
-                                StickyPublicationReason.Cancelled)
+                                StickyPublicationReason.Cancelled, conflictTrace)
                             .ConfigureAwait(false);
                         using var persistedFailure = failureResult.Record;
                         if (persistedFailure is null)
                         {
                             return StateFailure(launch, conflictTrace, StateConflictStage.PublicationResult,
-                                failureResult.Code, P5WriteStatus(failureResult.Code));
+                                failureResult.Code, P5WriteStatus(failureResult.Code), failureResult.Stage);
                         }
 
                         journal.RecordTransactionAdvance();
@@ -679,13 +680,13 @@ internal sealed class ActionHostCoordinator
                                         receipt: null,
                                         BoundedGitHubPublisherOutcome
                                             .CancelledBeforeSend,
-                                        StickyPublicationReason.Cancelled)
+                                        StickyPublicationReason.Cancelled, conflictTrace)
                                     .ConfigureAwait(false);
                             using var persistedFailure = failureResult.Record;
                             if (persistedFailure is null)
                             {
                                 return StateFailure(launch, conflictTrace, StateConflictStage.PublicationResult,
-                                    failureResult.Code, P5WriteStatus(failureResult.Code));
+                                    failureResult.Code, P5WriteStatus(failureResult.Code), failureResult.Stage);
                             }
 
                             journal.RecordTransactionAdvance();
@@ -708,13 +709,13 @@ internal sealed class ActionHostCoordinator
                                 BoundedGitHubPublisherOutcome.OutcomeUnknown,
                             sticky.Result?.Reason ??
                                 StickyPublicationReason
-                                    .ReconciliationIncomplete)
+                                    .ReconciliationIncomplete, conflictTrace)
                         .ConfigureAwait(false);
                     using var persisted = persistence.Record;
                     if (persisted is null)
                     {
                         return StateFailure(launch, conflictTrace, StateConflictStage.PublicationResult,
-                            persistence.Code, P5WriteStatus(persistence.Code));
+                            persistence.Code, P5WriteStatus(persistence.Code), persistence.Stage);
                     }
 
                     journal.RecordTransactionAdvance();
@@ -754,13 +755,13 @@ internal sealed class ActionHostCoordinator
                                 evaluation.ExactReadbackReceipt,
                                 BoundedGitHubPublisherOutcome
                                     .WrittenAndReadBack,
-                                StickyPublicationReason.None)
+                                StickyPublicationReason.None, conflictTrace)
                             .ConfigureAwait(false);
                         using var persisted = persistence.Record;
                         if (persisted is null)
                         {
                             return StateFailure(launch, conflictTrace, StateConflictStage.PublicationResult,
-                                persistence.Code, P5WriteStatus(persistence.Code));
+                                persistence.Code, P5WriteStatus(persistence.Code), persistence.Stage);
                         }
 
                         journal.RecordTransactionAdvance();
@@ -781,6 +782,16 @@ internal sealed class ActionHostCoordinator
                 }
 
                 case PublicationRecoveryAction.StickyOutcomeUnknown:
+                    conflictTrace?.NoteReconciliation(evaluation.DiscoveryReason switch
+                    {
+                        StickyPublicationReason.Cancelled => StateReconciliationDetail.StickyCancelled,
+                        StickyPublicationReason.Deadline => StateReconciliationDetail.StickyDeadline,
+                        StickyPublicationReason.AuthorizationDenied => StateReconciliationDetail.StickyDenied,
+                        StickyPublicationReason.DiscoveryIncomplete or StickyPublicationReason.ReconciliationIncomplete =>
+                            StateReconciliationDetail.StickyIncomplete,
+                        _ => StateReconciliationDetail.NoDetail,
+                    });
+                    conflictTrace?.RecordReconciliation(StateReconciliationStage.StickyReadback);
                     return Failure(
                         launch,
                         ActionHostStatus.OutcomeAmbiguous);
@@ -793,7 +804,7 @@ internal sealed class ActionHostCoordinator
                         journal.ObserveCancellation(cancellationToken) &&
                         !candidateCommittedThisRun)
                     {
-                        return Failure(launch, journal.CancellationStatus);
+                        return CancellationFailure(launch, conflictTrace);
                     }
 
                     if (!journal.TryBeginBusinessOperation(
@@ -806,7 +817,7 @@ internal sealed class ActionHostCoordinator
                                         .ResumeStaleCleanup ||
                                 candidateCommittedThisRun))
                     {
-                        return Failure(launch, journal.CancellationStatus);
+                        return CancellationFailure(launch, conflictTrace);
                     }
 
                     using var admittedStaleCleanup = staleCleanupOperation!;
@@ -836,7 +847,7 @@ internal sealed class ActionHostCoordinator
                         journal.ReconciliationToken,
                         out var resumeWriteOperation,
                         allowReconciliation: true))
-                        return Failure(launch, journal.CancellationStatus);
+                        return CancellationFailure(launch, conflictTrace);
                     using var admittedResumeWrite = resumeWriteOperation!;
                     var resumedResult = await PublicationRecoveryService
                         .ResumeInterruptedWriteAsync(
@@ -864,7 +875,7 @@ internal sealed class ActionHostCoordinator
                         journal.ReconciliationToken,
                         out var resumeCleanupOperation,
                         allowReconciliation: true))
-                        return Failure(launch, journal.CancellationStatus);
+                        return CancellationFailure(launch, conflictTrace);
                     using var admittedResumeCleanup = resumeCleanupOperation!;
                     var cleanup = await PublicationRecoveryService
                         .ResumeInterruptedCleanupAsync(
@@ -1033,7 +1044,8 @@ internal sealed class ActionHostCoordinator
 
     private sealed record PublicationResultPersistence(
         RetainedStateOpaqueRecord? Record,
-        string Code);
+        string Code,
+        StateReconciliationStage Stage = StateReconciliationStage.Unclassified);
 
     private async Task<PublicationResultPersistence> PersistResultAsync(
         AuthorizedAcceptedStateRestoreContext state,
@@ -1042,7 +1054,8 @@ internal sealed class ActionHostCoordinator
         PublicationRetryIntentV1? retryIntent,
         StickyCommentPublisher.StickyPublicationReceipt? receipt,
         BoundedGitHubPublisherOutcome outcome,
-        StickyPublicationReason reason)
+        StickyPublicationReason reason,
+        StateConflictTrace? conflictTrace)
     {
         if (!journal.TryBeginBusinessOperation(
                 ActionHostOperationKind.Recovery,
@@ -1050,10 +1063,11 @@ internal sealed class ActionHostCoordinator
                 out var recoveryOperation,
                 allowReconciliation: true))
         {
-            return new(null, RetainedStateTransactionCodes.Cancelled);
+            return new(null, RetainedStateTransactionCodes.Cancelled, StateReconciliationStage.OwnedCancellation);
         }
 
         using var admittedRecovery = recoveryOperation!;
+        conflictTrace?.BeginReconciliationStep();
         var recoveredResult = await RestrictedStateService
             .RecoverRetainedCandidateAsync(state, journal.ReconciliationToken)
             .ConfigureAwait(false);
@@ -1063,10 +1077,11 @@ internal sealed class ActionHostCoordinator
             admittedRecovery.Resolve(
                 StateOwnerResolution(recoveredResult.Code));
             candidate?.Prepared.Dispose();
-            return new(null, recoveredResult.Code);
+            return new(null, recoveredResult.Code, StateReconciliationStage.PublicationResultCandidate);
         }
 
         using var prepared = candidate.Prepared;
+        conflictTrace?.BeginReconciliationStep();
         var ownershipResult = await RestrictedStateService
             .RenewRetainedStateOwnershipAsync(
                 state,
@@ -1080,7 +1095,7 @@ internal sealed class ActionHostCoordinator
         {
             admittedRecovery.Resolve(
                 StateOwnerResolution(ownershipResult.Code));
-            return new(null, ownershipResult.Code);
+            return new(null, ownershipResult.Code, StateReconciliationStage.PublicationResultOwnership);
         }
 
         var now = timeProvider.GetUtcNow().ToUnixTimeSeconds();
@@ -1134,6 +1149,7 @@ internal sealed class ActionHostCoordinator
             return new(null, RetainedStateTransactionCodes.Invalid);
         }
 
+        conflictTrace?.BeginReconciliationStep();
         var attemptResult = await RestrictedStateService
             .PrepareRetainedOpaqueWriteAsync(
                 state,
@@ -1146,9 +1162,10 @@ internal sealed class ActionHostCoordinator
         {
             admittedRecovery.Resolve(
                 StateOwnerResolution(attemptResult.Code));
-            return new(null, attemptResult.Code);
+            return new(null, attemptResult.Code, StateReconciliationStage.PublicationResultPrepare);
         }
 
+        conflictTrace?.BeginReconciliationStep();
         var persisted = await RestrictedStateService
             .PersistPreparedRetainedOpaqueWriteAsync(
                 state,
@@ -1159,9 +1176,10 @@ internal sealed class ActionHostCoordinator
         {
             admittedRecovery.Resolve(StateOwnerResolution(persisted.Code));
             persisted.Value?.Dispose();
-            return new(null, persisted.Code);
+            return new(null, persisted.Code, StateReconciliationStage.PublicationResultPersist);
         }
 
+        conflictTrace?.BeginReconciliationStep();
         var cleanup = await PublicationRecoveryPersistence
             .CleanupCompletedWriteAnchorAsync(
                 state,
@@ -1175,7 +1193,7 @@ internal sealed class ActionHostCoordinator
         if (!cleanup.Completed)
         {
             persisted.Value.Dispose();
-            return new(null, cleanup.Code);
+            return new(null, cleanup.Code, StateReconciliationStage.PublicationResultCleanup);
         }
 
         return new(persisted.Value, RetainedStateTransactionCodes.Persisted);
@@ -1206,9 +1224,10 @@ internal sealed class ActionHostCoordinator
             journal.ReconciliationToken,
             out var acceptanceOperation,
             allowReconciliation: true))
-            return Failure(launch, journal.CancellationStatus);
+            return CancellationFailure(launch, conflictTrace);
         using var admittedAcceptance = acceptanceOperation!;
 
+        conflictTrace?.BeginReconciliationStep();
         var recoveredResult = await RestrictedStateService
             .RecoverRetainedCandidateAsync(state, journal.ReconciliationToken)
             .ConfigureAwait(false);
@@ -1219,7 +1238,7 @@ internal sealed class ActionHostCoordinator
                 StateOwnerResolution(recoveredResult.Code));
             candidate?.Prepared.Dispose();
             return StateFailure(launch, conflictTrace, StateConflictStage.AcceptanceRecovery,
-                recoveredResult.Code, CandidatePersistenceStatus(recoveredResult.Code));
+                recoveredResult.Code, CandidatePersistenceStatus(recoveredResult.Code), StateReconciliationStage.AcceptanceCandidate);
         }
 
         using var preparedCandidate = candidate.Prepared;
@@ -1240,6 +1259,7 @@ internal sealed class ActionHostCoordinator
             projection,
             out var map);
 
+        conflictTrace?.BeginReconciliationStep();
         var ownershipResult = await RestrictedStateService
             .RenewRetainedStateOwnershipAsync(
                 state,
@@ -1254,9 +1274,10 @@ internal sealed class ActionHostCoordinator
             admittedAcceptance.Resolve(
                 StateOwnerResolution(ownershipResult.Code));
             return StateFailure(launch, conflictTrace, StateConflictStage.PublicationOwnership,
-                ownershipResult.Code, OwnershipStatus(ownershipResult.Code));
+                ownershipResult.Code, OwnershipStatus(ownershipResult.Code), StateReconciliationStage.AcceptanceOwnership);
         }
 
+        conflictTrace?.BeginReconciliationStep();
         var preparationResult = await RestrictedStateService
             .PrepareRetainedStateAcceptanceAsync(
                 state,
@@ -1276,9 +1297,10 @@ internal sealed class ActionHostCoordinator
             admittedAcceptance.Resolve(
                 StateOwnerResolution(preparationResult.Code));
             return StateFailure(launch, conflictTrace, StateConflictStage.RecoveryAcceptance,
-                preparationResult.Code, AcceptancePreparationStatus(preparationResult.Code));
+                preparationResult.Code, AcceptancePreparationStatus(preparationResult.Code), StateReconciliationStage.AcceptancePrepare);
         }
 
+        conflictTrace?.BeginReconciliationStep();
         var attemptResult = await RestrictedStateService
             .PrepareRetainedOpaqueWriteAsync(
                 state,
@@ -1292,9 +1314,10 @@ internal sealed class ActionHostCoordinator
             admittedAcceptance.Resolve(
                 StateOwnerResolution(attemptResult.Code));
             return StateFailure(launch, conflictTrace, StateConflictStage.AcceptanceRecovery,
-                attemptResult.Code, P5WriteStatus(attemptResult.Code));
+                attemptResult.Code, P5WriteStatus(attemptResult.Code), StateReconciliationStage.AcceptanceRecoveryPrepare);
         }
 
+        conflictTrace?.BeginReconciliationStep();
         var persistedResult = await RestrictedStateService
             .PersistPreparedRetainedOpaqueWriteAsync(
                 state,
@@ -1307,7 +1330,7 @@ internal sealed class ActionHostCoordinator
             admittedAcceptance.Resolve(
                 StateOwnerResolution(persistedResult.Code));
             return StateFailure(launch, conflictTrace, StateConflictStage.AcceptanceRecovery,
-                persistedResult.Code, P5WriteStatus(persistedResult.Code));
+                persistedResult.Code, P5WriteStatus(persistedResult.Code), StateReconciliationStage.AcceptanceRecoveryPersist);
         }
 
         using var extraction = PublicationRecoveryPersistence
@@ -1320,6 +1343,7 @@ internal sealed class ActionHostCoordinator
                 RetainedStateTransactionCodes.Conflict, ActionHostStatus.StateConflict);
         }
 
+        conflictTrace?.BeginReconciliationStep();
         var durabilityResult = await RestrictedStateService
             .BindRetainedStateAcceptanceRecoveryAsync(
                 state,
@@ -1333,9 +1357,10 @@ internal sealed class ActionHostCoordinator
             admittedAcceptance.Resolve(
                 StateOwnerResolution(durabilityResult.Code));
             return StateFailure(launch, conflictTrace, StateConflictStage.AcceptanceRecovery,
-                durabilityResult.Code, AcceptancePreparationStatus(durabilityResult.Code));
+                durabilityResult.Code, AcceptancePreparationStatus(durabilityResult.Code), StateReconciliationStage.AcceptanceRecoveryBind);
         }
 
+        conflictTrace?.BeginReconciliationStep();
         var predecessorCode = await RestrictedStateService
             .ReconcileRetainedStateAcceptancePredecessorAsync(
                 state,
@@ -1349,6 +1374,7 @@ internal sealed class ActionHostCoordinator
                 RetainedStateTransactionCodes.OutcomeUnknown);
             attemptIndex++)
         {
+            conflictTrace?.BeginReconciliationStep();
             predecessorCode = await RestrictedStateService
                 .ReconcileRetainedStateAcceptancePredecessorAsync(
                     state,
@@ -1365,10 +1391,11 @@ internal sealed class ActionHostCoordinator
             admittedAcceptance.Resolve(
                 StateOwnerResolution(predecessorCode));
             return StateFailure(launch, conflictTrace, StateConflictStage.AcceptancePredecessor,
-                predecessorCode, AcceptancePersistenceStatus(predecessorCode));
+                predecessorCode, AcceptancePersistenceStatus(predecessorCode), StateReconciliationStage.AcceptancePredecessor);
         }
 
         var allP5 = observation.Records.Add(recoveryRecord);
+        conflictTrace?.BeginReconciliationStep();
         var finalOwnershipResult = await RestrictedStateService
             .RenewRetainedStateOwnershipAsync(
                 state,
@@ -1383,9 +1410,10 @@ internal sealed class ActionHostCoordinator
             admittedAcceptance.Resolve(
                 StateOwnerResolution(finalOwnershipResult.Code));
             return StateFailure(launch, conflictTrace, StateConflictStage.PublicationOwnership,
-                finalOwnershipResult.Code, OwnershipStatus(finalOwnershipResult.Code));
+                finalOwnershipResult.Code, OwnershipStatus(finalOwnershipResult.Code), StateReconciliationStage.AcceptanceFinalOwnership);
         }
 
+        conflictTrace?.BeginReconciliationStep();
         var exact = await RevalidateAsync(
                 invocation,
                 launch,
@@ -1395,15 +1423,30 @@ internal sealed class ActionHostCoordinator
         {
             admittedAcceptance.Resolve(
                 ActionHostOperationResolution.ResolvedCommitted);
-            return Failure(
-                launch,
-                exact.Status is ExactHeadRevalidationStatus.HeadChanged or
-                    ExactHeadRevalidationStatus.PullRequestIneligible or
-                    ExactHeadRevalidationStatus.PullRequestMissing
+            var status = exact.Status is ExactHeadRevalidationStatus.HeadChanged or
+                ExactHeadRevalidationStatus.PullRequestIneligible or
+                ExactHeadRevalidationStatus.PullRequestMissing
                     ? ActionHostStatus.StaleHead
-                    : ActionHostStatus.OutcomeAmbiguous);
+                    : ActionHostStatus.OutcomeAmbiguous;
+            if (status == ActionHostStatus.OutcomeAmbiguous)
+            {
+                conflictTrace?.NoteReconciliation(exact.Status switch
+                {
+                    ExactHeadRevalidationStatus.Cancelled => StateReconciliationDetail.ExactHeadCancelled,
+                    ExactHeadRevalidationStatus.InvalidResponse => StateReconciliationDetail.ExactHeadInvalid,
+                    ExactHeadRevalidationStatus.Unauthorized or ExactHeadRevalidationStatus.Forbidden =>
+                        StateReconciliationDetail.ExactHeadDenied,
+                    ExactHeadRevalidationStatus.RateLimited => StateReconciliationDetail.ExactHeadRateLimited,
+                    ExactHeadRevalidationStatus.DeadlineExceeded => StateReconciliationDetail.ExactHeadDeadline,
+                    ExactHeadRevalidationStatus.TransportFailure => StateReconciliationDetail.ExactHeadTransport,
+                    _ => StateReconciliationDetail.ExactHeadUnavailable,
+                });
+                conflictTrace?.RecordReconciliation(StateReconciliationStage.AcceptanceExactHead);
+            }
+            return Failure(launch, status);
         }
 
+        conflictTrace?.BeginReconciliationStep();
         var evidenceResult = await RestrictedStateService
             .CreateRetainedStateAcceptanceEvidenceAsync(
                 state,
@@ -1419,9 +1462,10 @@ internal sealed class ActionHostCoordinator
             admittedAcceptance.Resolve(
                 StateOwnerResolution(evidenceResult.Code));
             return StateFailure(launch, conflictTrace, StateConflictStage.AcceptanceEvidence,
-                evidenceResult.Code, AcceptancePreparationStatus(evidenceResult.Code));
+                evidenceResult.Code, AcceptancePreparationStatus(evidenceResult.Code), StateReconciliationStage.AcceptanceEvidence);
         }
 
+        conflictTrace?.BeginReconciliationStep();
         var acceptedResult = await RestrictedStateService
             .AcceptRetainedStateAsync(
                 state,
@@ -1434,7 +1478,7 @@ internal sealed class ActionHostCoordinator
             admittedAcceptance.Resolve(
                 StateOwnerResolution(acceptedResult.Code));
             return StateFailure(launch, conflictTrace, StateConflictStage.AcceptancePersistence,
-                acceptedResult.Code, AcceptancePersistenceStatus(acceptedResult.Code));
+                acceptedResult.Code, AcceptancePersistenceStatus(acceptedResult.Code), StateReconciliationStage.AcceptanceReceipt);
         }
 
         admittedAcceptance.Resolve(
@@ -1459,10 +1503,29 @@ internal sealed class ActionHostCoordinator
     }
 
     private static ActionHostCompletion StateFailure(ActionHostLaunchContract launch, StateConflictTrace? conflictTrace,
-        StateConflictStage stage, string code, ActionHostStatus status)
+        StateConflictStage stage, string code, ActionHostStatus status,
+        StateReconciliationStage reconciliationStage = StateReconciliationStage.Unclassified)
     {
         if (status == ActionHostStatus.StateConflict)
             conflictTrace?.RecordCode(stage, code);
+        if (status == ActionHostStatus.OutcomeAmbiguous)
+            conflictTrace?.RecordReconciliation(
+                code == RetainedStateTransactionCodes.Cancelled ? StateReconciliationStage.OwnedCancellation :
+                reconciliationStage != StateReconciliationStage.Unclassified ? reconciliationStage :
+                stage switch
+                {
+                    StateConflictStage.RecoveryCleanup => StateReconciliationStage.RecoveryCleanup,
+                    StateConflictStage.RecoveryIntent => StateReconciliationStage.RecoveryIntent,
+                    _ => StateReconciliationStage.Unclassified,
+                });
+        return Failure(launch, status);
+    }
+
+    private ActionHostCompletion CancellationFailure(ActionHostLaunchContract launch, StateConflictTrace? conflictTrace)
+    {
+        var status = journal.CancellationStatus;
+        if (status == ActionHostStatus.OutcomeAmbiguous)
+            conflictTrace?.RecordReconciliation(StateReconciliationStage.OwnedCancellation);
         return Failure(launch, status);
     }
 

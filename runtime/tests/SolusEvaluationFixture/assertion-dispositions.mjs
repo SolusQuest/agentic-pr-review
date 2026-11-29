@@ -433,7 +433,7 @@ function applyManagedDiagnosticSuccessor(record) {
     [
       'runtime/src/AgenticPrReview.Runtime/Host/Action/ActionHostCoordinator.cs',
       'd61457af620b1ed64226457c0a2af80372672b0b55ebf1baf022dbeea5d73eef',
-      'bbc0460a9a31c38cd3d1ab5f8aeff54d38777deea47903fc8101f298a1e8eaf9',
+      'e35a9c5db87ec2659fb8b6eaee5ddad4d7be2cf03d1e2914d95167d580d17b44',
     ],
     [
       'runtime/src/AgenticPrReview.Runtime/Host/Action/Serialization/ActionHostFinalProjection.cs',
@@ -460,7 +460,7 @@ function applyOriginalRuntimePreviewFixtureSuccessor(record) {
     [
       'runtime/tests/ActionHostTrustedProofPayload/TrustedProofPayloadComposition.cs',
       '85ac2893fb1241d869d1282069c04c63b62c643cbb0aaec08ecd3863fd3534b2',
-      '1dc50c2d185ef36a601b44ce2bcf6db6053d8c3d3b7bfd60a56b76d8743fefb6',
+      '8e0c1361884d8fba10452e3dd519a5fa38c8764eef805fe5aa2d2d71594ee86b',
     ],
     [
       'runtime/tests/AgenticPrReview.Runtime.Tests/Host/Action/TrustedProof/TrustedProofArchitectureTests.cs',

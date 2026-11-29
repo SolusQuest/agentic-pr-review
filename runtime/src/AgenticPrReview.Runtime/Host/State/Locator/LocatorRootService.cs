@@ -463,6 +463,7 @@ internal sealed class LocatorRootService
 
             var token = CancellationToken.None;
             var visibility = CreateVisibilityWindow(upload, exactReadBack);
+            (diagnosticSink as StateConflictTrace)?.NoteReconciliation(StateReconciliationDetail.LocatorSelection);
             var read = await ReadSelectionWithRetriesAsync(
                     access,
                     token,
@@ -528,6 +529,8 @@ internal sealed class LocatorRootService
         long requiredExpiry,
         PostUploadVisibilityWindow? visibility = null)
     {
+        var preview = diagnosticSink as StateConflictTrace;
+        preview?.NoteReconciliation(StateReconciliationDetail.LocatorSelection);
         LocatorSelectionResult? ownedRead = null;
         try
         {
@@ -570,15 +573,16 @@ internal sealed class LocatorRootService
                 return LocatorRootResult.Fail(LocatorCodes.CleanupFailed);
             }
 
+            preview?.NoteReconciliation(StateReconciliationDetail.LocatorFinalReadback);
             var readBack = await store.ReadBackExactAsync(
                     new OpaqueStoreReadBackRequest(final.Head.Metadata),
                     CancellationToken.None)
                 .ConfigureAwait(false);
             if (!readBack.Succeeded)
             {
-                visibility?.ReportFailure(
-                    DiagnosticTerminal(readBack.Failure) ??
-                    StateReconciliationTerminal.Unavailable);
+                var terminal = DiagnosticTerminal(readBack.Failure) ?? StateReconciliationTerminal.Unavailable;
+                preview?.NoteReconciliation(StateReconciliationDetail.LocatorFinalReadback, terminal);
+                visibility?.ReportFailure(terminal);
                 return LocatorRootResult.Fail(LocatorCodes.Unavailable);
             }
 

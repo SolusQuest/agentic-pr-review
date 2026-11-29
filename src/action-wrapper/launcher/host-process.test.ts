@@ -297,6 +297,43 @@ describe('W1 private Host framing', () => {
     }
   });
 
+  it('reserves the terminal slot for one fixed reconciliation outcome', async () => {
+    const reconciliation = (outcome: string) =>
+      `APR_TEST_ORIGINAL_DIAGNOSTIC point=managed-reconciliation outcome=${outcome}\n`;
+    const fixed = 'acceptance-prepare--locator-final-readback--unavailable';
+    const nativeState =
+      'APR_TEST_ORIGINAL_DIAGNOSTIC point=managed-state-conflict outcome=locator--conflict\n';
+    for (const [tail, expected] of [
+      [reconciliation(fixed), fixed],
+      [
+        reconciliation('publication-result-cleanup--locator-selection--incomplete'),
+        'publication-result-cleanup--locator-selection--incomplete',
+      ],
+      [
+        reconciliation('acceptance-exact-head--exact-head-transport--none'),
+        'acceptance-exact-head--exact-head-transport--none',
+      ],
+      [reconciliation('owned-exception--no-detail--none'), 'owned-exception--no-detail--none'],
+      [reconciliation(fixed) + reconciliation(fixed), undefined],
+      [reconciliation(fixed) + nativeState, undefined],
+      [reconciliation(fixed + ' id=private'), undefined],
+      [reconciliation('acceptance-prepare--private--unavailable'), undefined],
+      [reconciliation('acceptance-prepare--locator-final-readback--secret'), undefined],
+    ] as const) {
+      const stream = new PassThrough();
+      const observed: string[][] = [];
+      stream.end('APR_TEST_ORIGINAL_DIAGNOSTIC point=loader outcome=pass\n'.repeat(41) + tail);
+      await expect(
+        readTrustedProofStderr(stream, undefined, undefined, (...record) => observed.push(record)),
+      ).resolves.toEqual({ budgetReceiptLines: [] });
+      expect(observed.filter(([point]) => point === 'managed-reconciliation')).toEqual(
+        expected ? [['managed-reconciliation', expected]] : [],
+      );
+      expect(observed.filter(([point]) => point === 'loader')).toHaveLength(expected ? 39 : 40);
+      expect(observed.at(-1)).toEqual(['child-diagnostics', 'limited']);
+    }
+  });
+
   it('reads exactly one declared frame across fragmented chunks', async () => {
     const stream = new PassThrough();
     const reading = readSingleFrame(stream, 32);
