@@ -300,14 +300,15 @@ internal static class Program
             var result = await fixture.Run(handler);
             Proof.Require(result.Value?.ProductReviewAccepted == true, "boundary_baseline");
             var instructions = handler.FirstInstructions.Single();
-            Proof.Require(instructions.Contains("at most 16 tool calls per response and at most 64 tool calls in the entire review", StringComparison.Ordinal) &&
-                instructions.Contains("Start with the most relevant changes. Wait for tool results before making dependent calls.", StringComparison.Ordinal) &&
+            Proof.Require(instructions.Contains("at most 16 tool calls per response and 64 per review, including corrections", StringComparison.Ordinal) &&
+                instructions.Contains("Start with the most relevant changes. Batch independent calls. Wait for results before dependent calls.", StringComparison.Ordinal) &&
                 instructions.Contains("Reserve a response for Final within the review budget", StringComparison.Ordinal) &&
-                instructions.Contains("Use compact batches of independent tool calls", StringComparison.Ordinal) &&
-                instructions.Contains("Corrected calls also count toward the tool budget", StringComparison.Ordinal) &&
-                instructions.Contains("Return Final JSON with summary and findings in a response with no tool calls.", StringComparison.Ordinal),
+                instructions.Contains("Check relevant current callers, tests and documentation before judging intended behavior.", StringComparison.Ordinal) &&
+                instructions.Contains("current evidence shows a concrete adverse effect or a conflicting contract.", StringComparison.Ordinal) &&
+                instructions.Contains("Return Final JSON with summary and findings, with no tool calls.", StringComparison.Ordinal),
                 "bounded_tool_and_final_instructions_on_wire");
             control = Encoding.UTF8.GetByteCount(instructions) - corpus.Member("policy.txt").Length;
+            Proof.Require(control == 922, "unchanged_effective_policy_capacity");
             fixture.AssertEffectsAbsent();
         }
         foreach (var delta in new[] { 0, 1 })
