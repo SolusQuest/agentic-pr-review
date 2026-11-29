@@ -435,9 +435,20 @@ function admitOriginalPreviewChildDiagnostics(
       );
     return match ? [`${match[1]}--${match[2]}`] : [];
   });
-  const stateConflict = stateConflicts.length === 1 ? stateConflicts[0] : undefined;
-  if (stateConflict) reportOriginalPreview(diagnostic, 'managed-state-conflict', stateConflict);
-  const progressLimit = stateConflict ? 39 : 40;
+  const reconciliations = lines.flatMap((line) => {
+    const match =
+      /^APR_TEST_ORIGINAL_DIAGNOSTIC point=managed-reconciliation outcome=(unclassified|sticky-readback|publication-result-candidate|publication-result-ownership|publication-result-prepare|publication-result-persist|publication-result-cleanup|recovery-cleanup|recovery-intent|acceptance-candidate|acceptance-ownership|acceptance-prepare|acceptance-recovery-prepare|acceptance-recovery-persist|acceptance-recovery-bind|acceptance-predecessor|acceptance-final-ownership|acceptance-exact-head|acceptance-evidence|acceptance-receipt|owned-cancellation|owned-exception)--(no-detail|sticky-cancelled|sticky-deadline|sticky-denied|sticky-incomplete|locator-coverage|locator-selection|locator-final-readback|lineage-refresh|receipt-observation|exact-head-unavailable|exact-head-cancelled|exact-head-invalid|exact-head-denied|exact-head-rate-limited|exact-head-deadline|exact-head-transport)--(none|not-committed|target-absent|unavailable|incomplete|conflict|authentication-failed|key-unavailable|retention-failed|cleanup-failed|cancelled|invalid)$/u.exec(
+        line,
+      );
+    return match ? [`${match[1]}--${match[2]}--${match[3]}`] : [];
+  });
+  const hasTerminal = stateConflicts.length + reconciliations.length === 1;
+  if (hasTerminal) {
+    if (stateConflicts[0])
+      reportOriginalPreview(diagnostic, 'managed-state-conflict', stateConflicts[0]);
+    else reportOriginalPreview(diagnostic, 'managed-reconciliation', reconciliations[0]!);
+  }
+  const progressLimit = hasTerminal ? 39 : 40;
   let remaining = progressLimit;
   for (const line of lines) {
     const evidence =
@@ -469,7 +480,7 @@ function admitOriginalPreviewChildDiagnostics(
   reportOriginalPreview(
     diagnostic,
     'child-diagnostics',
-    remaining === progressLimit && !stateConflict ? 'not-observed' : 'admitted',
+    remaining === progressLimit && !hasTerminal ? 'not-observed' : 'admitted',
   );
 }
 

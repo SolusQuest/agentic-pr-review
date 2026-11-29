@@ -1882,6 +1882,7 @@ internal sealed partial class RetainedStateTransactionService
         var logicalExpiry = attempt.LogicalExpiresAtUnixSeconds;
         var receiptPlatformExpiry =
             attempt.RequiredPlatformExpiresAtUnixSeconds;
+        authority.NoteReceiptObservation();
         var reconciled = await ReconcileFrozenAcceptanceAsync(
                 authority,
                 lease,

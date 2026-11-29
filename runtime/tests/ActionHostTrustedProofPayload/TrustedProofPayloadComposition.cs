@@ -548,7 +548,7 @@ internal static class OriginalRuntimePreviewHost
             production.StateDependencies, production.PublisherFactory, production.ProviderFactory,
             production.TimeProvider, production.StagingParentFactory, production.InlineHook, admission,
             production.ReviewedHeadSourceFactory, production.ChangedFileSourceFactory,
-            production.StateReconciliationDiagnosticSink, production.ArtifactBudgetPolicy, conflictTrace);
+            conflictTrace, production.ArtifactBudgetPolicy, conflictTrace);
         var host = new ActionHostComposition(dependencies);
         // Fixed original managed type only. A nonmanaged reference can compile the metadata
         // fixture but cannot supply a fallback review implementation at runtime.
@@ -614,6 +614,14 @@ internal static class OriginalRuntimePreviewHost
                     var labels = System.Text.Json.JsonNamingPolicy.KebabCaseLower;
                     OriginalPreviewDiagnostic.Write("managed-state-conflict",
                         labels.ConvertName(stage.ToString()) + "--" + labels.ConvertName(reason.ToString()));
+                }
+                if (completion.ExitClass == AgenticPrReview.Runtime.ActionHost.Contracts.ActionHostExitClass.Reconciliation)
+                {
+                    var (stage, detail, terminal) = conflictTrace.ReadReconciliation();
+                    var labels = System.Text.Json.JsonNamingPolicy.KebabCaseLower;
+                    OriginalPreviewDiagnostic.Write("managed-reconciliation",
+                        labels.ConvertName(stage.ToString()) + "--" + labels.ConvertName(detail.ToString()) + "--" +
+                            (terminal is null ? "none" : labels.ConvertName(terminal.Value.ToString())));
                 }
                 if (completion.ProcessExitCode != 0) OriginalPreviewDiagnostic.WriteReviewFailure(completion);
                 // Fixed read of the exact newly built original's completed invocation.

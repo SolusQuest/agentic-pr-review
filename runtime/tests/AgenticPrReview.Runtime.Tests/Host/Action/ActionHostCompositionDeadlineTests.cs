@@ -1,7 +1,9 @@
+using AgenticPrReview.Runtime.Host.State;
 using AgenticPrReview.Runtime.ActionHostTrustedProofPayload;
 using AgenticPrReview.Runtime.ActionHost;
 using AgenticPrReview.Runtime.ActionHost.Authorization;
 using AgenticPrReview.Runtime.ActionHost.Contracts;
+using AgenticPrReview.Runtime.Host.State.Locator;
 using AgenticPrReview.Runtime.Host.State.OpaqueStore;
 using AgenticPrReview.Runtime.Tests.Agent.Loop;
 using AgenticPrReview.Runtime.Tests.Host.Action.Authorization;
@@ -97,6 +99,88 @@ public sealed partial class ActionHostCompositionTests
         // A known committed sticky write without accepted state preserves the
         // existing cancellation result; it must not become a clean review.
         Assert.Equal(accepted ? ActionHostStatus.Reviewed : ActionHostStatus.InternalFailure, completion.Status);
+    }
+
+    [Theory]
+    [InlineData("success")]
+    [InlineData("not-committed")]
+    [InlineData("final-readback")]
+    public async Task PostPublicationTraceDoesNotChangeAcceptanceOrMutationCounts(string scenarioName)
+    {
+        async Task<(ActionHostStatus Status, int Uploads, int Deletes, int Published)> RunAsync(StateConflictTrace? trace)
+        {
+            var scenario = ActionHostAuthorizationScenario.Valid(ActionHostAuthorizationRoute.WorkflowDispatch);
+            var launch = FullLaunch(scenario.Launch);
+            var github = new FullPathGitHubFactory(scenario.Transport.PullRequest);
+            var store = FullPathStore(launch);
+            var publisher = SuccessfulPublisher(79);
+            var publish = publisher.Transport.OnMutation!;
+            var sentinelUploads = 0;
+            var postSentinelDeletes = 0;
+            OpaqueStoreObjectMetadata? previous = null;
+            publisher.Transport.OnMutation = () =>
+            {
+                publish();
+                previous = Assert.Single(store.Objects, item => item.Reference.Name.Value == LocatorRootFormat.StoreName);
+                if (scenarioName == "not-committed")
+                {
+                    store.FailNextUploadForName = new(LocatorRootFormat.StoreName);
+                    store.ScheduledUploadFailure = OpaqueStoreFailure.Io;
+                    store.ScheduledUploadMutationState = OpaqueStoreMutationState.NotCommitted;
+                }
+                store.AfterUpload = (upload, _) =>
+                {
+                    if (upload.Name.Value != LocatorRootFormat.StoreName) return;
+                    sentinelUploads++;
+                    if (scenarioName != "final-readback") return;
+                    store.AfterDelete = () =>
+                    {
+                        postSentinelDeletes++;
+                        store.ReadBackFailure = OpaqueStoreFailure.Io;
+                    };
+                };
+            };
+            var completion = await new CurrentHostTestComposition(new ActionHostCompositionDependencies(
+                scenario.EventReader, scenario.Factory, github, github, new FullPathStateDependencies(store, github),
+                publisher, new FullPathProviderFactory(), new DeadlineTestClock(LocatorTestData.Now), StagingPath,
+                stateReconciliationDiagnosticSink: trace, stateConflictTrace: trace))
+                .RunAsync(launch, default);
+
+            Assert.Single(publisher.Transport.Bodies);
+            Assert.Equal(scenarioName == "success", completion.Summary.StateDisposition == ActionHostStateDisposition.Accepted);
+            Assert.NotNull(previous);
+            var sentinel = Assert.Single(store.Objects, item => item.Reference.Name.Value == LocatorRootFormat.StoreName);
+            if (scenarioName == "not-committed")
+            {
+                Assert.Equal(previous!, sentinel);
+            }
+            else
+            {
+                Assert.NotEqual(previous!, sentinel);
+            }
+            Assert.Equal(1, sentinelUploads);
+            Assert.Equal(scenarioName == "final-readback" ? 1 : 0, postSentinelDeletes);
+            return (completion.Status, store.UploadCalls, store.DeleteCalls, publisher.Transport.Bodies.Count);
+        }
+
+        var trace = new StateConflictTrace();
+        var observed = await RunAsync(trace);
+        Assert.Equal(await RunAsync(null), observed);
+        Assert.Equal(scenarioName == "success" ? ActionHostStatus.Reviewed : ActionHostStatus.OutcomeAmbiguous, observed.Status);
+        var (stage, detail, terminal) = trace.ReadReconciliation();
+        Assert.Equal(scenarioName == "success" ? StateReconciliationStage.Unclassified : StateReconciliationStage.AcceptancePrepare, stage);
+        Assert.Equal(scenarioName switch
+        {
+            "not-committed" => StateReconciliationDetail.LocatorCoverage,
+            "final-readback" => StateReconciliationDetail.LocatorFinalReadback,
+            _ => StateReconciliationDetail.NoDetail,
+        }, detail);
+        Assert.Equal<StateReconciliationTerminal?>(scenarioName switch
+        {
+            "not-committed" => StateReconciliationTerminal.NotCommitted,
+            "final-readback" => StateReconciliationTerminal.Unavailable,
+            _ => null,
+        }, terminal);
     }
 
     [Theory]

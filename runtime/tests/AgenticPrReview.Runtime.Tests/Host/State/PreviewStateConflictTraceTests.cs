@@ -16,6 +16,45 @@ namespace AgenticPrReview.Runtime.Tests.Host.State;
 
 public sealed class PreviewStateConflictTraceTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LocatorFinalReadbackAfterOldAbsenceIsRecordedWithoutChangingMutationCounts(bool failFinalReadback)
+    {
+        async Task<(string Code, int Uploads, int Deletes)> RunAsync(StateConflictTrace? trace)
+        {
+            using var access = LocatorTestData.Access();
+            using var keys = LocatorTestData.KeyRing(access);
+            var store = new ScriptedLocatorStore();
+            var service = new LocatorRootService(store, keys, new FrozenLocatorTimeProvider(LocatorTestData.Now), trace);
+            var seeded = await service.ResolveAsync(access, 0, default);
+            using var initial = seeded.Context;
+            Assert.True(seeded.Succeeded, seeded.Code);
+            var predecessor = Assert.Single(store.Objects);
+            store.ResetCounts();
+            if (failFinalReadback)
+                store.AfterDelete = () => store.ReadBackFailure = OpaqueStoreFailure.Io;
+            var dependent = predecessor.ExpiresAtUnixSeconds - StateRetentionRequirements.SentinelDependentMarginSeconds + 1;
+            var final = await service.ResolveAsync(access, dependent, default);
+            using var successor = final.Context;
+
+            Assert.NotEqual(predecessor, Assert.Single(store.Objects));
+            Assert.Equal(!failFinalReadback, final.Succeeded);
+            if (!final.Succeeded)
+                trace?.RecordReconciliation(StateReconciliationStage.AcceptancePrepare);
+            return (final.Code, store.UploadCalls, store.DeleteCalls);
+        }
+
+        var trace = new StateConflictTrace();
+        var observed = await RunAsync(trace);
+        Assert.Equal(await RunAsync(null), observed);
+        Assert.Equal((1, 1), (observed.Uploads, observed.Deletes));
+        var (stage, detail, terminal) = trace.ReadReconciliation();
+        Assert.Equal(failFinalReadback ? StateReconciliationStage.AcceptancePrepare : StateReconciliationStage.Unclassified, stage);
+        Assert.Equal(failFinalReadback ? StateReconciliationDetail.LocatorFinalReadback : StateReconciliationDetail.NoDetail, detail);
+        Assert.Equal<StateReconciliationTerminal?>(failFinalReadback ? StateReconciliationTerminal.Unavailable : null, terminal);
+    }
+
     [Fact]
     public async Task PreviewStateTraceRetainsOnlyTheFirstFixedLocatorRefusal()
     {
