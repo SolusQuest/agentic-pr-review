@@ -104,83 +104,71 @@ public sealed partial class ActionHostCompositionTests
     [Theory]
     [InlineData("success")]
     [InlineData("not-committed")]
-    [InlineData("final-readback")]
-    public async Task PostPublicationTraceDoesNotChangeAcceptanceOrMutationCounts(string scenarioName)
+    [InlineData("outcome-unknown")]
+    public async Task PostPublicationTraceDoesNotChangeAcceptanceOrMutationCounts(string outcome)
     {
-        async Task<(ActionHostStatus Status, int Uploads, int Deletes, int Published)> RunAsync(StateConflictTrace? trace)
+        OpaqueStoreMutationState? failure = outcome switch
+        {
+            "not-committed" => OpaqueStoreMutationState.NotCommitted,
+            "outcome-unknown" => OpaqueStoreMutationState.OutcomeUnknown,
+            _ => null,
+        };
+        async Task<(ActionHostStatus Status, int Uploads, int Deletes, int Retained)> RunAsync(StateConflictTrace? trace)
         {
             var scenario = ActionHostAuthorizationScenario.Valid(ActionHostAuthorizationRoute.WorkflowDispatch);
             var launch = FullLaunch(scenario.Launch);
             var github = new FullPathGitHubFactory(scenario.Transport.PullRequest);
             var store = FullPathStore(launch);
             var publisher = SuccessfulPublisher(79);
-            var publish = publisher.Transport.OnMutation!;
-            var sentinelUploads = 0;
-            var postSentinelDeletes = 0;
-            OpaqueStoreObjectMetadata? previous = null;
-            publisher.Transport.OnMutation = () =>
+            var resultUpload = 0;
+            var failedUploads = 0;
+            store.AfterUpload = (request, call) =>
             {
-                publish();
-                previous = Assert.Single(store.Objects, item => item.Reference.Name.Value == LocatorRootFormat.StoreName);
-                if (scenarioName == "not-committed")
+                if (publisher.Transport.Bodies.Count == 0) return;
+
+                if (resultUpload == 0)
                 {
-                    store.FailNextUploadForName = new(LocatorRootFormat.StoreName);
-                    store.ScheduledUploadFailure = OpaqueStoreFailure.Io;
-                    store.ScheduledUploadMutationState = OpaqueStoreMutationState.NotCommitted;
+                    // The first upload after the sticky write prepares the result anchor.
+                    resultUpload = call + 1;
+                    if (failure is not { } mutationState) return;
+
+                    store.FailUploadOnUploadCall = resultUpload;
+                    store.ScheduledUploadMutationState = mutationState;
+                    store.ScheduledUploadFailure = mutationState == OpaqueStoreMutationState.OutcomeUnknown
+                        ? OpaqueStoreFailure.OutcomeUnknown
+                        : OpaqueStoreFailure.Io;
+                    if (mutationState == OpaqueStoreMutationState.OutcomeUnknown)
+                        store.HideFailedUploadForNextLists = 128;
                 }
-                store.AfterUpload = (upload, _) =>
+                else if (call == resultUpload && failure.HasValue)
                 {
-                    if (upload.Name.Value != LocatorRootFormat.StoreName) return;
-                    sentinelUploads++;
-                    if (scenarioName != "final-readback") return;
-                    store.AfterDelete = () =>
-                    {
-                        postSentinelDeletes++;
-                        store.ReadBackFailure = OpaqueStoreFailure.Io;
-                    };
-                };
+                    failedUploads++;
+                    Assert.Equal(failure == OpaqueStoreMutationState.OutcomeUnknown,
+                        store.Objects.Any(item => item.Reference.Name == request.Name));
+                }
             };
             var completion = await new CurrentHostTestComposition(new ActionHostCompositionDependencies(
                 scenario.EventReader, scenario.Factory, github, github, new FullPathStateDependencies(store, github),
-                publisher, new FullPathProviderFactory(), new DeadlineTestClock(LocatorTestData.Now), StagingPath,
+                publisher, new FullPathProviderFactory(), new FrozenLocatorTimeProvider(LocatorTestData.Now), StagingPath,
                 stateReconciliationDiagnosticSink: trace, stateConflictTrace: trace))
                 .RunAsync(launch, default);
 
             Assert.Single(publisher.Transport.Bodies);
-            Assert.Equal(scenarioName == "success", completion.Summary.StateDisposition == ActionHostStateDisposition.Accepted);
-            Assert.NotNull(previous);
-            var sentinel = Assert.Single(store.Objects, item => item.Reference.Name.Value == LocatorRootFormat.StoreName);
-            if (scenarioName == "not-committed")
-            {
-                Assert.Equal(previous!, sentinel);
-            }
-            else
-            {
-                Assert.NotEqual(previous!, sentinel);
-            }
-            Assert.Equal(1, sentinelUploads);
-            Assert.Equal(scenarioName == "final-readback" ? 1 : 0, postSentinelDeletes);
-            return (completion.Status, store.UploadCalls, store.DeleteCalls, publisher.Transport.Bodies.Count);
+            Assert.Equal(!failure.HasValue, completion.Summary.StateDisposition == ActionHostStateDisposition.Accepted);
+            Assert.True(resultUpload > 0);
+            Assert.Equal(failure.HasValue ? 1 : 0, failedUploads);
+            if (failure.HasValue) Assert.Equal(resultUpload, store.UploadCalls);
+            return (completion.Status, store.UploadCalls, store.DeleteCalls, store.Objects.Length);
         }
 
         var trace = new StateConflictTrace();
         var observed = await RunAsync(trace);
         Assert.Equal(await RunAsync(null), observed);
-        Assert.Equal(scenarioName == "success" ? ActionHostStatus.Reviewed : ActionHostStatus.OutcomeAmbiguous, observed.Status);
-        var (stage, detail, terminal) = trace.ReadReconciliation();
-        Assert.Equal(scenarioName == "success" ? StateReconciliationStage.Unclassified : StateReconciliationStage.AcceptancePrepare, stage);
-        Assert.Equal(scenarioName switch
-        {
-            "not-committed" => StateReconciliationDetail.LocatorCoverage,
-            "final-readback" => StateReconciliationDetail.LocatorFinalReadback,
-            _ => StateReconciliationDetail.NoDetail,
-        }, detail);
-        Assert.Equal<StateReconciliationTerminal?>(scenarioName switch
-        {
-            "not-committed" => StateReconciliationTerminal.NotCommitted,
-            "final-readback" => StateReconciliationTerminal.Unavailable,
-            _ => null,
-        }, terminal);
+        Assert.Equal(failure.HasValue ? ActionHostStatus.OutcomeAmbiguous : ActionHostStatus.Reviewed, observed.Status);
+        Assert.Equal(
+            (failure.HasValue ? StateReconciliationStage.PublicationResultPersist : StateReconciliationStage.Unclassified,
+                StateReconciliationDetail.NoDetail, (StateReconciliationTerminal?)null),
+            trace.ReadReconciliation());
     }
 
     [Theory]
