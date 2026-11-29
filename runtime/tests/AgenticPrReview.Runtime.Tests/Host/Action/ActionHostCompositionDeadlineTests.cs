@@ -122,6 +122,8 @@ public sealed partial class ActionHostCompositionTests
             var publisher = SuccessfulPublisher(79);
             var resultUpload = 0;
             var failedUploads = 0;
+            var addedResultObjects = 0;
+            var priorObjects = store.Objects;
             store.AfterUpload = (request, call) =>
             {
                 if (publisher.Transport.Bodies.Count == 0) return;
@@ -132,6 +134,7 @@ public sealed partial class ActionHostCompositionTests
                     resultUpload = call + 1;
                     if (failure is not { } mutationState) return;
 
+                    priorObjects = store.Objects;
                     store.FailUploadOnUploadCall = resultUpload;
                     store.ScheduledUploadMutationState = mutationState;
                     store.ScheduledUploadFailure = mutationState == OpaqueStoreMutationState.OutcomeUnknown
@@ -143,8 +146,9 @@ public sealed partial class ActionHostCompositionTests
                 else if (call == resultUpload && failure.HasValue)
                 {
                     failedUploads++;
-                    Assert.Equal(failure == OpaqueStoreMutationState.OutcomeUnknown,
-                        store.Objects.Any(item => item.Reference.Name == request.Name));
+                    addedResultObjects = store.Objects.Count(item =>
+                        item.Reference.Name == request.Name &&
+                        !priorObjects.Any(prior => prior.Reference == item.Reference));
                 }
             };
             var completion = await new CurrentHostTestComposition(new ActionHostCompositionDependencies(
@@ -157,6 +161,7 @@ public sealed partial class ActionHostCompositionTests
             Assert.Equal(!failure.HasValue, completion.Summary.StateDisposition == ActionHostStateDisposition.Accepted);
             Assert.True(resultUpload > 0);
             Assert.Equal(failure.HasValue ? 1 : 0, failedUploads);
+            Assert.Equal(failure == OpaqueStoreMutationState.OutcomeUnknown ? 1 : 0, addedResultObjects);
             if (failure.HasValue) Assert.Equal(resultUpload, store.UploadCalls);
             return (completion.Status, store.UploadCalls, store.DeleteCalls, store.Objects.Length);
         }
