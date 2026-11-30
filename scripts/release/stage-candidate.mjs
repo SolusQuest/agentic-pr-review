@@ -4,6 +4,7 @@ import { appendFile, lstat, mkdir, open, readdir, writeFile } from 'node:fs/prom
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   canonicalJson,
   MANAGED_LIMITS,
@@ -599,14 +600,17 @@ function historicalControl(repo, commit, completion = false) {
         'completion_source_denied',
       );
     if (!completion) {
-      // Both reviewed source/workflow pairs put stage_create_unknown before the asset loop.
+      // Each reviewed source/workflow pair puts stage_create_unknown before the asset loop.
       const sourceSha256 = sha256(git(['show', commit + ':scripts/release/stage-candidate.mjs']));
       const workflowSha256 = sha256(git(['show', commit + ':' + WORKFLOW]));
       requireThat(
         (sourceSha256 === '1ba9d963cdc4af434156fb6693652c70f4b77bfea47eb7185ec05483ae79e626' &&
           workflowSha256 === 'f329a3389c96e229eaa02783b3cb815859528355c698f3ee2e106163fa67703c') ||
           (sourceSha256 === '1188598e65286d657f05c8161875f3ea05206467bd6a7d1234f8b106a88c2aa1' &&
-            workflowSha256 === '54aa5818c816e9963caef4702bc2b83111c223b92d11b59d757602f7eeeaaaea'),
+            workflowSha256 ===
+              '54aa5818c816e9963caef4702bc2b83111c223b92d11b59d757602f7eeeaaaea') ||
+          (sourceSha256 === 'cbf68516f7cb9085db767a7e02f0365728acc57c580fbb55ddbd9565fea4ebf9' &&
+            workflowSha256 === 'b32f1aacbb01504949ed55d50c7a06318eae3bd7be3bfefdaaf2e4422438dd7e'),
         'completion_source_denied',
       );
     }
@@ -1343,6 +1347,14 @@ export async function stageCandidate(input, env = process.env, adapters = {}, pr
     }
     checkpoint(progress, 'release_readback');
     state = await releaseState(http, descriptor);
+    const pause = adapters.delay ?? delay;
+    for (const interval of [250, 500, 1000, 2000, 4000, 8000, 12000]) {
+      // An exact empty census may precede visibility of the single create.
+      if (state || Date.now() + interval >= until) break;
+      await pause(interval);
+      fresh(until);
+      state = await releaseState(http, descriptor);
+    }
     requireThat(state && (!response || decimal(response.id) === state.id), 'stage_create_unknown');
     if (response)
       requireThat(

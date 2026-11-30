@@ -32,11 +32,14 @@ export async function stagingFixture(vi, options = {}) {
   if (completion) {
     const r3 = '4a7656cb0f402d3ea536bc8f00e5f8e3faab8b8e';
     const q = 'f8f9d78e7cb3ec3b9ac8e452a245197d18fca248';
+    const internal3 = '48ec1a181d4e59791f7be460da1034914bdece82';
     const [controller, workflow] = {
       r3: [r3, r3],
       q: [q, q],
+      internal3: [internal3, internal3],
       'mixed-source': [q, r3],
       'mixed-workflow': [r3, q],
+      'mixed-internal3-workflow': [r3, internal3],
     }[completionParent];
     for (const [path, revision] of [
       ['scripts/release/stage-candidate.mjs', controller],
@@ -116,6 +119,7 @@ export async function stagingFixture(vi, options = {}) {
     faultAt: -1,
     fault: 'lost',
     visibility: true,
+    hiddenReleaseReads: 0,
     postReadHook: null,
     fenceUploadFail: false,
     consumer: null,
@@ -201,7 +205,13 @@ export async function stagingFixture(vi, options = {}) {
     if (path.startsWith('/releases')) {
       if (auth !== 'Bearer WRITE_SECRET_CANARY') throw new Error('draft_read_wrong_credential');
       if (state.postReadHook) state.postReadHook(state);
-      if (path === '/releases') return json(state.visibility ? state.releases : []);
+      if (path === '/releases') {
+        if (state.releases.length > 0 && state.hiddenReleaseReads > 0) {
+          state.hiddenReleaseReads--;
+          return json([]);
+        }
+        return json(state.visibility ? state.releases : []);
+      }
       if (path === '/releases/801')
         return state.releases.length ? json(state.releases[0]) : json({}, 404);
       if (path === '/releases/801/assets')
