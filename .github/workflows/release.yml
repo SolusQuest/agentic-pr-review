@@ -125,17 +125,17 @@ jobs:
           path: source
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/r7-p1-dotnet
+        with:
+          dotnet-version: 10.0.109
       - name: Verify current preparation tooling
         working-directory: control
         run: |
           npm ci
           npm run check
           npm run dist:check
-      - uses: actions/setup-dotnet@v5
-        env:
-          DOTNET_INSTALL_DIR: ${{ runner.temp }}/r7-p1-dotnet
-        with:
-          dotnet-version: 10.0.109
       - name: Restore and verify exact managed dependencies with bounded package-read authority
         id: restore
         working-directory: control
