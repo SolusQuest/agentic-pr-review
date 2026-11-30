@@ -70,7 +70,12 @@ describe('S5 history and current R7 assertion ownership', () => {
     [
       'runtime/src/AgenticPrReview.Runtime/Host/Action/Serialization/ActionHostFinalProjection.cs',
       'c12f45bfad66416fa3653f18b8942321abe0d4d1e38cdb401d0b6f35f74d0069',
-      '863445e1bc9944df96455d7f661660d400245af74d8af062fe9f851db82c49c5',
+      '6e4f659d54877e66c7a9cc2656419c2e3f110fc1788fe1c0ece6b1525141f70a',
+    ],
+    [
+      'runtime/src/AgenticPrReview.Runtime/Host/Action/Serialization/ActionHostJsonContext.cs',
+      '0edf2087be2254b71269665c9c33c83aacbebf05be8b4d1e42acca4dcc02a612',
+      'cb24dce32b2681f4494fc2087954ba84e0000acd955b90a198eb69dc40282d69',
     ],
   ])('binds only the exact managed diagnostic successor for %s', (relative, original, current) => {
     expect(r7.current_sources.find((row) => row.path === relative).sha256).toBe(original);

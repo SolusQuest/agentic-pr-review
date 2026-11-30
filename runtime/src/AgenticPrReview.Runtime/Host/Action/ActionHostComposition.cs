@@ -680,7 +680,8 @@ internal sealed class ActionHostCompositionDependencies
         StateReconciliationDiagnosticSink
     { get; }
 
-    internal static ActionHostCompositionDependencies Production(ArtifactRestBudgetPolicy? artifactBudgetPolicy = null)
+    internal static ActionHostCompositionDependencies Production(ArtifactRestBudgetPolicy? artifactBudgetPolicy = null,
+        StateConflictTrace? stateConflictTrace = null)
     {
         var github = new ActionHostGitHubAuthorizationTransportFactory();
         var publisher = new BoundedGitHubPublisherTransportFactory();
@@ -694,7 +695,9 @@ internal sealed class ActionHostCompositionDependencies
             ActionHostUnavailableProviderRunnerFactory.Instance,
             TimeProvider.System,
             inlineHook: new PostAcceptanceInlinePublisherHook(publisher),
-            artifactBudgetPolicy: artifactBudgetPolicy);
+            stateReconciliationDiagnosticSink: stateConflictTrace,
+            artifactBudgetPolicy: artifactBudgetPolicy,
+            stateConflictTrace: stateConflictTrace);
     }
 
     private static string CreateStagingParent() => Path.Join(

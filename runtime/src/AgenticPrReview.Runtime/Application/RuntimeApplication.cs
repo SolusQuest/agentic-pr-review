@@ -8,6 +8,7 @@ using System.Buffers.Binary;
 using AgenticPrReview.Runtime.ActionHost;
 using AgenticPrReview.Runtime.ActionHost.Contracts;
 using AgenticPrReview.Runtime.ActionHost.Serialization;
+using AgenticPrReview.Runtime.Host.State;
 
 namespace AgenticPrReview.Runtime;
 
@@ -65,6 +66,7 @@ public sealed class RuntimeApplication
             // Composition retains the original Host-entry deadline, state
             // horizon and transaction-aware cancellation/reconciliation owner.
             ActionHostCompletion completion;
+            StateConflictTrace? stateConflictTrace = null;
             if (launchError == ActionHostContractError.InvalidInputs)
             {
                 ActionHostStepSummary.TryCreate(null, null, null,
@@ -85,14 +87,18 @@ public sealed class RuntimeApplication
             else
             {
 #if APR_SOLUS_MANAGED
-                completion = await new SolusManagedActionComposition().RunAsync(launch!, cancellationToken).ConfigureAwait(false);
+                stateConflictTrace = new StateConflictTrace();
+                var host = new ActionHostComposition(ActionHostCompositionDependencies.Production(
+                    stateConflictTrace: stateConflictTrace));
+                completion = await new SolusManagedActionComposition(host).RunAsync(launch!, cancellationToken)
+                    .ConfigureAwait(false);
 #else
                 completion = await new ActionHostComposition().RunWithoutRuntimeAsync(launch!, cancellationToken).ConfigureAwait(false);
 #endif
             }
             if (completion is null ||
                 !StringComparer.Ordinal.Equals(completion.BuildDiscriminator, ActionHostBuildDiscriminator) ||
-                !ActionHostJsonCodec.TryWriteCompletion(completion, out var document))
+                !ActionHostJsonCodec.TryWriteCompletion(completion, out var document, stateConflictTrace))
             {
                 return await ActionHostFailureAsync(stderr).ConfigureAwait(false);
             }

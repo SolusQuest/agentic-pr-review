@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using AgenticPrReview.Runtime.ActionHost.Contracts;
+using AgenticPrReview.Runtime.Host.State;
 
 namespace AgenticPrReview.Runtime.ActionHost.Serialization;
 
@@ -185,7 +186,8 @@ internal static partial class ActionHostJsonCodec
 
     internal static bool TryWriteCompletion(
         ActionHostCompletion? completion,
-        out byte[] bytes)
+        out byte[] bytes,
+        StateConflictTrace? stateConflictTrace = null)
     {
         bytes = [];
         if (completion is null)
@@ -193,7 +195,7 @@ internal static partial class ActionHostJsonCodec
             return false;
         }
 
-        var document = ProjectCompletion(completion);
+        var document = ProjectCompletion(completion, stateConflictTrace);
         return TryWrite(
             document,
             ActionHostJsonContext.Default.ActionHostCompletionDocument,

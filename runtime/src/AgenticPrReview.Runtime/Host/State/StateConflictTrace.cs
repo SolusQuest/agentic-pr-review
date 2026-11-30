@@ -135,7 +135,7 @@ internal enum StateReconciliationDetail
     ExactHeadTransport,
 }
 
-// Optional preview-only observer. No inputs, payloads, keys or authority are retained.
+// Invocation-scoped observer that retains only typed state outcomes.
 internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
 {
     private readonly object gate = new();

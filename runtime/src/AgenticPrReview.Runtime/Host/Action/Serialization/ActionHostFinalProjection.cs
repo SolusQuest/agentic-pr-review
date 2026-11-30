@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using AgenticPrReview.Runtime.ActionHost.Contracts;
+using AgenticPrReview.Runtime.Host.State;
 
 namespace AgenticPrReview.Runtime.ActionHost.Serialization;
 
@@ -8,7 +9,8 @@ internal static partial class ActionHostJsonCodec
 {
     internal const string ResultProtocol = "apr.cli.result.cr2";
 
-    private static ActionHostCompletionDocument ProjectCompletion(ActionHostCompletion completion)
+    private static ActionHostCompletionDocument ProjectCompletion(ActionHostCompletion completion,
+        StateConflictTrace? stateConflictTrace)
     {
         var accounting = completion.Accounting;
         var outputs = new ActionHostOutputDocument(
@@ -20,13 +22,14 @@ internal static partial class ActionHostJsonCodec
             Decimal(accounting.InputTokens), Decimal(accounting.CacheHitTokens),
             Decimal(accounting.CacheMissTokens), Decimal(accounting.OutputTokens));
         return new ActionHostCompletionDocument(ResultProtocol, completion.BuildDiscriminator,
-            completion.ProcessExitCode, outputs, ProjectSummary(completion, outputs),
+            completion.ProcessExitCode, outputs, ProjectSummary(completion, outputs, stateConflictTrace),
             completion.Annotations.Select(annotation => new ActionHostAnnotationDocument(
                 AnnotationCodeString(annotation.Code), AnnotationSeverityString(annotation.Severity),
                 annotation.Message)).ToArray());
     }
 
-    private static string ProjectSummary(ActionHostCompletion completion, ActionHostOutputDocument output)
+    private static string ProjectSummary(ActionHostCompletion completion, ActionHostOutputDocument output,
+        StateConflictTrace? stateConflictTrace)
     {
         static string Known(string? value) => value ?? "Not available";
         var summary = string.Join("\n", new[] {
@@ -53,6 +56,19 @@ internal static partial class ActionHostJsonCodec
         });
         if (completion.FailureDiagnostic is { } diagnostic)
             summary += "Runtime diagnostic: " + diagnostic.Render() + "\n";
+        if (stateConflictTrace is not null && completion.Status == ActionHostStatus.StateConflict)
+        {
+            var (stage, reason) = stateConflictTrace.Read();
+            summary += "State diagnostic: stage=" + (Enum.GetName(stage) ?? nameof(StateConflictStage.Unclassified)) +
+                ";reason=" + (Enum.GetName(reason) ?? nameof(StateConflictReason.Unknown)) + "\n";
+        }
+        else if (stateConflictTrace is not null && completion.Status == ActionHostStatus.OutcomeAmbiguous)
+        {
+            var (stage, detail, terminal) = stateConflictTrace.ReadReconciliation();
+            summary += "Reconciliation diagnostic: stage=" + (Enum.GetName(stage) ?? nameof(StateReconciliationStage.Unclassified)) +
+                ";detail=" + (Enum.GetName(detail) ?? nameof(StateReconciliationDetail.NoDetail)) +
+                ";terminal=" + (terminal is { } observed ? Enum.GetName(observed) ?? "Unknown" : "Unknown") + "\n";
+        }
         if (Encoding.UTF8.GetByteCount(summary) > 8 * 1024 || summary.Contains("::", StringComparison.Ordinal))
             throw new InvalidOperationException("Invalid completion presentation.");
         return summary;
