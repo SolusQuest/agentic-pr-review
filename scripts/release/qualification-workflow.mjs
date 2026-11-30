@@ -1,6 +1,70 @@
 // Closed admission for V2 only. The parent verifier still checks every old lane.
 import assert from 'node:assert/strict';
 
+// The release-binding merge supplies the actual T before this route is pushed.
+export const exactRunnerAction = '343d2db6e2a4976bde2b2aeae531f8626bb478d3';
+const runnerRoot = '${{ runner.temp }}/r7-v2-inputs';
+const runnerCases = [
+  ['valid', '344'],
+  ['invalid-input', '01'],
+  ['unbound', '344'],
+  ['missing-capability', '344'],
+];
+const runnerStep = (name) => 'r7_runner_' + name.replaceAll('-', '_');
+const runnerConfig = '${{ steps.r7_runner_setup.outputs.config }}';
+export const exactRunnerSteps = [
+  {
+    name: 'Authenticate original pair and prepare exact hosted Runner proof',
+    id: 'r7_runner_setup',
+    if: "${{ steps.request.outputs.exact_runner == 'true' }}",
+    'working-directory': 'control',
+    env: {
+      GITHUB_TOKEN: '${{ github.token }}',
+      EXPECTED_HEAD: '${{ github.workflow_sha }}',
+      WORKFLOW_HEAD: '${{ github.workflow_sha }}',
+      QUALIFIER_COMMIT: '${{ inputs.qualifier-commit }}',
+      QUALIFICATION_PAIR_SHA256: '${{ inputs.qualification-pair-sha256 }}',
+      APR_R7_RUNNER_ACTION: exactRunnerAction,
+      APR_R7_RUNNER_INPUTS: runnerRoot,
+      APR_R7_RUNNER_ARTIFACTS: '${{ runner.temp }}/r7-v2-artifacts',
+    },
+    run: 'PATH="$RUNNER_TEMP/r7-v2-gh:$PATH" node tests/distribution/composite-hosted-setup.mjs',
+  },
+  ...runnerCases.map(([name, prNumber]) => ({
+    name: 'Exact installed Action on GitHub Runner ' + name,
+    id: runnerStep(name),
+    if: "${{ steps.r7_runner_setup.outcome == 'success' }}",
+    'continue-on-error': true,
+    uses: 'SolusQuest/agentic-pr-review/.github/actions/agentic-pr-review@' + exactRunnerAction,
+    with: { 'pr-number': prNumber },
+    env: {
+      NODE_OPTIONS: '${{ steps.r7_runner_setup.outputs.preload }}',
+      APR_A1_COMPOSITE_CONFIG: runnerConfig,
+      APR_A1_CASE: name,
+    },
+  })),
+  {
+    name: 'Verify exact Runner mappings and loopback-only SDK execution',
+    if: "${{ always() && steps.r7_runner_setup.outcome == 'success' }}",
+    'working-directory': 'control',
+    env: {
+      EXPECTED_HEAD: '${{ github.workflow_sha }}',
+      APR_A1_COMPOSITE_CONFIG: runnerConfig,
+      APR_R7_RUNNER_OUTPUT: runnerRoot + '/runner-proof.json',
+      ...Object.fromEntries(
+        runnerCases.flatMap(([name]) => {
+          const suffix = name.toUpperCase().replaceAll('-', '_');
+          return [
+            ['APR_A1_OUTCOME_' + suffix, `\${{ steps.${runnerStep(name)}.outcome }}`],
+            ['APR_A1_OUTPUT_' + suffix, `\${{ toJSON(steps.${runnerStep(name)}.outputs) }}`],
+          ];
+        }),
+      ),
+    },
+    run: 'node tests/distribution/composite-hosted-verify.mjs',
+  },
+];
+
 export const qualifierJob = {
   if: "github.event_name == 'workflow_dispatch' && github.repository == 'SolusQuest/agentic-pr-review' && github.ref == 'refs/heads/main' && inputs.qualify-pair",
   'runs-on': 'ubuntu-24.04',
@@ -97,6 +161,7 @@ export const qualifierJob = {
       name: 'Install isolated-consumer observation dependencies',
       run: 'sudo apt-get update\nsudo apt-get install -y gcc strace\n',
     },
+    ...exactRunnerSteps,
     {
       name: 'Execute unchanged original B and exact composite T in isolated consumer',
       id: 'qualify',

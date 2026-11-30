@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import YAML from 'yaml';
-import { actionSource, cases } from './composite-proof-source.mjs';
+import { actionSource as historicalAction, cases } from './composite-proof-source.mjs';
 import { inspectCompositeNetwork } from './composite-network-audit.mjs';
+import { canonicalJson } from '../../scripts/release/build-payload.format.mjs';
 const config = JSON.parse(await readFile(process.env.APR_A1_COMPOSITE_CONFIG, 'utf8'));
+const boundPair = typeof config.pairSha256 === 'string';
+const actionSource = boundPair ? config.actionSource : historicalAction;
 assert.equal(config.actionSource, actionSource);
 assert.equal(config.workflowSource, process.env.EXPECTED_HEAD);
 const names = Object.keys(
@@ -34,7 +37,7 @@ for (const name of cases) {
     assert.equal(row.actionSource, actionSource);
     assert.equal(row.workflowSource, config.workflowSource);
     assert.equal(row.syntheticBeforeNetwork, true);
-    assert.equal(row.fixedAssetsMatched, 7);
+    assert.equal(row.fixedAssetsMatched, boundPair ? 8 : 7);
     assert.equal(row.runtimeTokenPresent, true);
     assert.equal(row.resultsUrlPresent, true);
     const audit = inspectCompositeNetwork(
@@ -105,14 +108,30 @@ assert.deepEqual(service.errors, []);
 assert.equal(service.activeRequests, 0);
 assert.ok(service.controlledCalls.some((route) => route.endsWith('/CreateArtifact')));
 assert.ok(service.controlledCalls.some((route) => route.endsWith('/FinalizeArtifact')));
+if (boundPair)
+  await writeFile(
+    process.env.APR_R7_RUNNER_OUTPUT,
+    canonicalJson({
+      formatVersion: 1,
+      kind: 'r7-exact-runner-execution',
+      pairSha256: config.pairSha256,
+      workflowCommit: config.workflowSource,
+      actionCommit: actionSource,
+      archiveSha256: config.map.payload.archiveSha256,
+      assets: config.assetSha256,
+      cases: receipts.map(({ case: name, status }) => ({ name, status })),
+    }),
+    { flag: 'wx', mode: 0o600 },
+  );
 console.log(
   'A1_COMPOSITE_HOSTED ' +
     JSON.stringify({
       workflowSource: config.workflowSource,
       actionSource,
       originalArchiveSha256: config.map.payload.archiveSha256,
-      syntheticMap: true,
-      checkedSourceMapUnbound: true,
+      syntheticMap: !boundPair,
+      checkedSourceMapUnbound: !boundPair,
+      pairSha256: config.pairSha256,
       fixedAssetsSha256: config.assetSha256,
       proofOnlyDiff: config.proofOnly,
       cases: receipts,

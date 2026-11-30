@@ -6,12 +6,21 @@ import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { syntheticRuntimeToken } from './managed-generated-official-platform.mjs';
 import { inspectCompositeNetwork } from './composite-network-audit.mjs';
-import { assets, cases, repository, actionSource } from './composite-proof-source.mjs';
+import {
+  assets,
+  cases,
+  repository,
+  actionSource as historicalAction,
+} from './composite-proof-source.mjs';
 function requireProof(value) {
   if (!value) throw new Error('composite_hosted_proof_context_invalid');
 }
 const config = JSON.parse(fs.readFileSync(process.env.APR_A1_COMPOSITE_CONFIG, 'utf8'));
 const name = process.env.APR_A1_CASE;
+const boundPair = typeof config.pairSha256 === 'string';
+const actionSource = boundPair ? config.actionSource : historicalAction;
+requireProof(/^[a-f0-9]{40}$/.test(actionSource));
+if (boundPair) requireProof(/^[a-f0-9]{64}$/.test(config.pairSha256));
 requireProof(
   cases.includes(name) &&
     process.platform === 'linux' &&
@@ -31,17 +40,23 @@ const mapBytes = Buffer.from(JSON.stringify(config.map));
 let originalMapObserved = false;
 for (const relative of assets) {
   const bytes = fs.readFileSync(join(root, relative));
-  if (relative === 'payload-map.json' && bytes.equals(mapBytes)) continue;
+  if (!boundPair && relative === 'payload-map.json' && bytes.equals(mapBytes)) continue;
   const hash = createHash('sha256').update(bytes).digest('hex');
   requireProof(hash === config.assetSha256[relative]);
   if (relative === 'payload-map.json') {
-    requireProof(JSON.parse(bytes) === null);
+    requireProof(boundPair ? bytes.equals(mapBytes) : JSON.parse(bytes) === null);
     originalMapObserved = true;
   }
 }
-// Only the copied test map changes. The checked source remains unbound; all executable assets match the fixed commit.
-if (phase === 'prepare.js')
-  fs.writeFileSync(join(root, 'payload-map.json'), name === 'unbound' ? 'null\n' : mapBytes);
+// A bound pair uses the installed original map. The independent negative
+// case substitutes an absent map only within its own preparation step.
+if (phase === 'prepare.js') {
+  const map = join(root, 'payload-map.json');
+  if (!boundPair || name === 'unbound')
+    fs.writeFileSync(map, name === 'unbound' ? 'null\n' : mapBytes);
+  if (boundPair && name === 'unbound')
+    process.once('beforeExit', () => fs.writeFileSync(map, mapBytes));
+}
 const runtimeTokenPresent =
   typeof process.env.ACTIONS_RUNTIME_TOKEN === 'string' &&
   process.env.ACTIONS_RUNTIME_TOKEN.length > 0;
@@ -130,7 +145,7 @@ fs.appendFileSync(
     runtimeTokenPresent,
     resultsUrlPresent,
     originalMapObserved,
-    fixedAssetsMatched: assets.length - 1,
+    fixedAssetsMatched: assets.length - Number(!boundPair),
     syntheticBeforeNetwork: true,
     trace,
     pid: process.pid,

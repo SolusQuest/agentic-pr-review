@@ -69,7 +69,17 @@ const server = createServer((request, response) => {
         .split('?')[0];
       assert.equal(new URL(request.url, origin).searchParams.get('ref'), config.actionSource);
       assert.ok(metadata[relative]);
-      send(response, { ...metadata[relative], content: '', encoding: 'none' });
+      const row = metadata[relative];
+      if (config.pairSha256 && row.size <= 1024 * 1024) {
+        const bytes = await readFile(join(config.repo, row.path));
+        assert.equal(bytes.length, row.size);
+        const content =
+          bytes
+            .toString('base64')
+            .match(/.{1,60}/g)
+            .join('\n') + '\n';
+        send(response, { ...row, content, encoding: 'base64' });
+      } else send(response, { ...row, content: '', encoding: 'none' });
       return;
     }
     if (request.url === prefix + '/releases/tags/' + config.map.tag) {

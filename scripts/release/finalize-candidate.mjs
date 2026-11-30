@@ -35,7 +35,7 @@ import {
   ACTION_ROOT,
   CHECK_MANIFEST_PATH,
   PAIR_LIMITS,
-  QUALIFICATION_SCOPE,
+  qualificationScopeFor,
   inspectQualificationArchive,
   inspectQualificationContent,
   parseExpectedChecks,
@@ -271,7 +271,7 @@ function pairFor(data, metadata, provenance) {
     formatVersion: 1,
     kind: 'r7-finalized-pair',
     repository: REPOSITORY,
-    qualification: { state: 'unqualified', ...QUALIFICATION_SCOPE },
+    qualification: { state: 'unqualified', ...qualificationScopeFor(c.receipt.identity) },
     payload: {
       identity: c.receipt.identity,
       archiveName: c.receipt.archiveName,
@@ -395,7 +395,7 @@ export async function verifyQualifiedPair(input, env = process.env) {
     CHECK_MANIFEST_PATH,
     PAIR_LIMITS.expectedChecks,
   ).bytes;
-  parseExpectedChecks(expectedChecksBytes);
+  parseExpectedChecks(expectedChecksBytes, qualificationScopeFor(verified.pair.payload.identity));
   const archive = await readBoundedFile(
     input.qualificationArchivePath,
     PAIR_LIMITS.qualificationArtifact,

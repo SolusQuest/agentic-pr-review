@@ -23,17 +23,19 @@ import {
   parseFinalizedPair,
   parseFinalizationRequest,
   parseExpectedChecks,
+  qualificationScopeFor,
 } from './finalized-pair.format.mjs';
 import { verifyFinalizedPair } from './finalize-candidate.mjs';
 import { qualificationEvidence, writeQualificationEvidence } from './qualification-evidence.mjs';
 import {
   executeOriginalPair,
+  exactRunnerEvidence,
   gitBlob,
   originalPairObservations,
   runnerEvidence,
   supportsRuntime,
 } from '../../runtime/tests/ActionHostTrustedProofVerifier/ManagedArchive/qualify-original-pair.mjs';
-import { qualificationManifest } from '../../runtime/tests/ActionHostTrustedProofVerifier/ManagedArchive/qualification-cases.mjs';
+import { qualificationManifestFor } from '../../runtime/tests/ActionHostTrustedProofVerifier/ManagedArchive/qualification-cases.mjs';
 
 const controlRepo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 function git(repo, args) {
@@ -127,11 +129,12 @@ async function context(repo, pairBytes, pairSha256, requestBytes, env) {
     CHECK_MANIFEST_PATH,
     PAIR_LIMITS.expectedChecks,
   );
-  parseExpectedChecks(expectedChecksBytes);
+  const scope = qualificationScopeFor(pair.payload.identity);
+  parseExpectedChecks(expectedChecksBytes, scope);
   requireThat(
     expectedChecksBytes.equals(
       await readBoundedFile(join(repo, CHECK_MANIFEST_PATH), PAIR_LIMITS.expectedChecks),
-    ) && expectedChecksBytes.toString() === canonicalJson(qualificationManifest),
+    ) && expectedChecksBytes.toString() === canonicalJson(qualificationManifestFor(scope)),
     'qualification_manifest_drift',
   );
   return { producer, pair, request, get, expectedChecksBytes };
@@ -149,11 +152,11 @@ export async function admitQualificationRequest(repo, output, env) {
   if (env.GITHUB_OUTPUT)
     await appendFile(
       env.GITHUB_OUTPUT,
-      `payload_id=${c.request.payloadId}\nmetadata_id=${c.request.metadataId}\nprovenance_id=${c.request.provenanceId}\nproducer_run_id=${c.pair.producer.runId}\n`,
+      `payload_id=${c.request.payloadId}\nmetadata_id=${c.request.metadataId}\nprovenance_id=${c.request.provenanceId}\nproducer_run_id=${c.pair.producer.runId}\nexact_runner=${c.pair.payload.identity.releaseVersion === 'v0.2.0-internal.3'}\n`,
     );
   return { admitted: true, qualified: false };
 }
-export async function qualifyPair(repo, inputDirectory, artifacts, output, env) {
+export async function originalQualificationInputs(repo, inputDirectory, artifacts, env) {
   const pairBytes = await readBoundedFile(join(inputDirectory, 'pair.json'), PAIR_LIMITS.pair);
   const requestBytes = await readBoundedFile(
     join(inputDirectory, 'request.json'),
@@ -174,6 +177,15 @@ export async function qualifyPair(repo, inputDirectory, artifacts, output, env) 
     mapPath: join(artifacts, 'metadata/proposed-action-map.json'),
     bundlePath: join(artifacts, 'provenance/bundle.json'),
   };
+  return { c, input, pairBytes, pairSha256 };
+}
+export async function qualifyPair(repo, inputDirectory, artifacts, output, env) {
+  const { c, input, pairBytes, pairSha256 } = await originalQualificationInputs(
+    repo,
+    inputDirectory,
+    artifacts,
+    env,
+  );
   const verified = await verifyFinalizedPair(input, env);
   const observations = new Map([
     [
@@ -184,7 +196,15 @@ export async function qualifyPair(repo, inputDirectory, artifacts, output, env) 
       },
     ],
   ]);
-  const runner = await runnerEvidence(repo, c.pair);
+  const runner =
+    c.pair.payload.identity.releaseVersion === 'v0.2.0-internal.3'
+      ? await exactRunnerEvidence(
+          join(inputDirectory, 'runner-proof.json'),
+          c.pair,
+          pairSha256,
+          c.producer.workflowCommit,
+        )
+      : await runnerEvidence(repo, c.pair);
   observations.set('composite-runner-reuse', {
     status: runner.reusable ? 'pass' : 'refused',
     observation: runner,

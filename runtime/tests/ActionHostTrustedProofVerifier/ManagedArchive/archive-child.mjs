@@ -42,7 +42,7 @@ import {
   monotonicMilliseconds,
 } from './role-deadline.mjs';
 import { ARCHIVE_CASE_COUNT, caseTimingLine } from './case-timing.mjs';
-import { ORIGINAL_PAIR_CASE_COUNT } from './qualification-cases.mjs';
+import { originalPairCapacity, ORIGINAL_PAIR_CASE_COUNT } from './qualification-cases.mjs';
 import { parseFinalizedPair } from '../../../../scripts/release/finalized-pair.format.mjs';
 import {
   createTransactionObservation,
@@ -98,6 +98,7 @@ try {
         settings.originalPair.pairSha256,
       )
     : null;
+  const capacity = pair ? originalPairCapacity(pair.qualification.profile) : null;
   timingMaximum = pair ? ORIGINAL_PAIR_CASE_COUNT : ARCHIVE_CASE_COUNT;
   const actionRoot = pair
     ? join(root, 'action-assets')
@@ -154,7 +155,7 @@ try {
   operationTrace = createOperationTrace();
   const transaction = createTransactionObservation();
   const github = createGitHubFixture(workflow, operationTrace, transaction),
-    provider = createProviderFixture(github, transaction);
+    provider = createProviderFixture(github, transaction, capacity);
   const map = pair
     ? JSON.parse(await readFile(join(actionRoot, 'payload-map.json'), 'utf8'))
     : {
@@ -872,9 +873,7 @@ try {
     official.restore(accepted);
     github.restore(acceptedComment);
     const before = github.writes;
-    // A finalized pair exercises its own bound archive. The current-source
-    // rehearsal permits exactly one repair for its malformed Final case.
-    const repair = mode === 'malformed-final' && !pair;
+    const repair = mode === 'malformed-final' && (capacity?.repair ?? true);
     const expectedCalls = mode === 'malformed-final' ? (repair ? 3 : 2) : mode === 'stale' ? 2 : 1;
     const result = await run(mode, 1, { prefix, mode: repair ? 'malformed-final-repair' : mode });
     assert.notEqual(result.status, 'reviewed');
@@ -1261,8 +1260,14 @@ try {
     assert.equal(restored.status, 'reviewed');
     assertAccounting(restored, 2);
     for (const [name, mode, sends, termination, failedAttempts] of [
-      ['managed-tool-capacity', 'tool-capacity', 3, 'resource_limit', 0],
-      ['managed-call-capacity', 'call-capacity', 6, 'resource_limit', 0],
+      [
+        'managed-tool-capacity',
+        'tool-capacity',
+        Math.ceil(capacity.tools / capacity.batch) + 1,
+        'resource_limit',
+        0,
+      ],
+      ['managed-call-capacity', 'call-capacity', capacity.calls, 'resource_limit', 0],
       ['managed-batch-capacity', 'batch-capacity', 1, 'resource_limit', 1],
     ]) {
       official.restore([]);
@@ -1284,7 +1289,7 @@ try {
     }
     for (const [name, review, expectedSends] of [
       ['smaller-call-limit', { maxModelCalls: 1 }, 1],
-      ['oversized-call-limit', { maxModelCalls: 7 }, 0],
+      ['oversized-call-limit', { maxModelCalls: capacity.calls + 1 }, 0],
       ['small-output-budget', { maxOutputTokens: 1 }, 0],
     ]) {
       github.configureReview(review);

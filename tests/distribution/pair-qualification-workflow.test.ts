@@ -2,7 +2,10 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { parse } from 'yaml';
 import { verifyWorkflow } from '../../scripts/verify-runtime-ci-workflow.mjs';
-import { verifyQualificationWorkflow } from '../../scripts/release/qualification-workflow.mjs';
+import {
+  exactRunnerAction,
+  verifyQualificationWorkflow,
+} from '../../scripts/release/qualification-workflow.mjs';
 const workflow = parse(readFileSync('.github/workflows/runtime-ci.yml', 'utf8'));
 
 describe('V2 closed Runtime CI qualification route', () => {
@@ -27,6 +30,18 @@ describe('V2 closed Runtime CI qualification route', () => {
       /secrets\.|packages:|id-token|attestations|release create|build-managed|solus-package-proof/,
     );
     const admission = job.steps.findIndex((s: any) => s.id === 'request');
+    const runnerSteps = job.steps.filter((s: any) =>
+      String(s.uses).startsWith('SolusQuest/agentic-pr-review/.github/actions/agentic-pr-review@'),
+    );
+    expect(runnerSteps).toHaveLength(4);
+    expect(
+      runnerSteps.every(
+        (step: any) =>
+          job.steps.indexOf(step) > admission &&
+          step.uses.endsWith('@' + exactRunnerAction) &&
+          !('GITHUB_TOKEN' in step.env),
+      ),
+    ).toBe(true);
     expect(
       job.steps
         .filter((s: any) => s.uses === 'actions/download-artifact@v8')
@@ -50,6 +65,7 @@ describe('V2 closed Runtime CI qualification route', () => {
     'unbounded-time',
     'wrong-Q-checkout',
     'unreviewed-action',
+    'runner-uses-mutable-ref',
     'skip-admission',
     'download-latest',
     'wrong-run',
@@ -78,6 +94,9 @@ describe('V2 closed Runtime CI qualification route', () => {
     if (kind === 'unbounded-time') delete j['timeout-minutes'];
     if (kind === 'wrong-Q-checkout') j.steps[0].with.ref = '${{ inputs.source }}';
     if (kind === 'unreviewed-action') j.steps.push({ uses: 'actions/setup-go@v6' });
+    if (kind === 'runner-uses-mutable-ref')
+      j.steps.find((s: any) => s.id === 'r7_runner_valid').uses =
+        'SolusQuest/agentic-pr-review/.github/actions/agentic-pr-review@main';
     if (kind === 'skip-admission') j.steps.find((s: any) => s.id === 'request').run = 'true';
     if (kind === 'download-latest') download.with['artifact-ids'] = 'latest';
     if (kind === 'wrong-run') download.with['run-id'] = '${{ github.run_id }}';

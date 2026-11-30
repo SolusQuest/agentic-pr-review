@@ -21,7 +21,9 @@ import {
   inspectQualificationArchive,
   inspectQualificationContent,
   parseExpectedChecks,
+  qualificationScopeFor,
   CHECK_MANIFEST_PATH,
+  INTERNAL3_QUALIFICATION_SCOPE,
 } from '../../scripts/release/finalized-pair.format.mjs';
 import {
   qualificationEvidence,
@@ -36,7 +38,9 @@ import {
 import { finalizationFixture } from '../release/finalization.fixtures.mjs';
 import {
   originalCases,
+  originalPairCapacity,
   qualificationManifest,
+  qualificationManifestFor,
   ORIGINAL_PAIR_CASE_COUNT,
 } from '../../runtime/tests/ActionHostTrustedProofVerifier/ManagedArchive/qualification-cases.mjs';
 import {
@@ -99,6 +103,11 @@ afterEach(() => {
 });
 
 const expectedBytes = Buffer.from(canonicalJson(qualificationManifest));
+const internal3Identity = {
+  releaseVersion: 'v0.2.0-internal.3',
+  sourceCommit: 'ed099eb05e67397dd3364de478ee8dc1e6ee5ad3',
+  sourceTree: 'c2a1324fa73006ec3741cffc7ffd54b43a194018',
+};
 async function fixture() {
   const f = finalizationFixture();
   roots.push(f.root);
@@ -226,13 +235,22 @@ describe('exact-pair qualifier producer (synthetic service identities only)', ()
     expect(rule.term.test(assertion.replace(', 0)', ', 1)'))).toBe(false);
   });
   test('canonical manifest enumerates every concrete case and all P3 groups', () => {
-    expect(readFileSync(CHECK_MANIFEST_PATH)).toEqual(expectedBytes);
-    const manifest = parseExpectedChecks(expectedBytes);
+    const scope = qualificationScopeFor(internal3Identity);
+    expect(scope).toBe(INTERNAL3_QUALIFICATION_SCOPE);
+    const bytes = readFileSync(CHECK_MANIFEST_PATH);
+    expect(bytes).toEqual(Buffer.from(canonicalJson(qualificationManifestFor(scope))));
+    const manifest = parseExpectedChecks(bytes, scope);
     expect(originalCases).toHaveLength(50);
     expect(manifest.checks).toHaveLength(60);
     for (const variant of ['automatic', 'manual'])
       expect(originalCases.filter((c) => c.name.startsWith('h1-' + variant))).toHaveLength(3);
     expect(new Set(manifest.checks.map((c: any) => c.id)).size).toBe(60);
+    expect(parseExpectedChecks(expectedBytes).checks).toEqual(manifest.checks);
+    expect(() => parseExpectedChecks(bytes)).toThrow('qualification_checks_invalid');
+    expect(() => parseExpectedChecks(expectedBytes, scope)).toThrow('qualification_checks_invalid');
+    expect(() =>
+      qualificationScopeFor({ ...internal3Identity, sourceCommit: 'f'.repeat(40) }),
+    ).toThrow('qualification_profile_source_drift');
   });
   test('producer authenticates originals first and its official uploader ZIP roundtrips through unchanged P3', async () => {
     const x = await fixture();
@@ -614,6 +632,19 @@ describe('bounded provider scripts and pair-only case timing', () => {
     provider.configure(mode, null);
     expect((await send(provider, body())).choices[0].message.tool_calls).toHaveLength(count);
   });
+  test.each([
+    ['tool-capacity', 16],
+    ['call-capacity', 1],
+    ['batch-capacity', 17],
+  ])('internal.3 capacity script %s uses its bound batch limit', async (mode, count) => {
+    const provider = createProviderFixture(
+      createGitHubFixture('workflow'),
+      undefined,
+      originalPairCapacity(INTERNAL3_QUALIFICATION_SCOPE.profile),
+    );
+    provider.configure(mode, null);
+    expect((await send(provider, body())).choices[0].message.tool_calls).toHaveLength(count);
+  });
   test.each([null, 'managed-batch-capacity', 'managed-tool-capacity', 'managed-call-capacity'])(
     'actual capacity oracle preserves provider outcome accounting: %s',
     async (wrongCounter) => {
@@ -647,6 +678,7 @@ describe('bounded provider scripts and pair-only case timing', () => {
         'run',
         'inspectTransaction',
         'assertAccounting',
+        'capacity',
         loop,
       );
       // Independent contract vectors: successful exchanges followed by local
@@ -677,22 +709,32 @@ describe('bounded provider scripts and pair-only case timing', () => {
           records: [{ kind: 'launch', document: { name } }],
         };
       };
-      const result = execute(
-        assert,
-        { restore() {} },
-        { writes: 0, restore() {} },
-        provider,
-        run,
-        async (mode: string, launch: { name: string }) => {
-          assert.equal(mode, 'derive');
-          derived.push(launch.name);
-          return { records: [] };
-        },
-        accounting,
-      );
-      if (wrongCounter) await expect(result).rejects.toThrow();
+      const result = (capacity: ReturnType<typeof originalPairCapacity>) =>
+        execute(
+          assert,
+          { restore() {} },
+          { writes: 0, restore() {} },
+          provider,
+          run,
+          async (mode: string, launch: { name: string }) => {
+            assert.equal(mode, 'derive');
+            derived.push(launch.name);
+            return { records: [] };
+          },
+          accounting,
+          capacity,
+        );
+      const historical = originalPairCapacity(qualificationManifest.scope.profile);
+      if (wrongCounter) await expect(result(historical)).rejects.toThrow();
       else {
-        await expect(result).resolves.toBeUndefined();
+        await expect(result(historical)).resolves.toBeUndefined();
+        expect(derived).toEqual(Object.keys(vectors));
+        derived.length = 0;
+        vectors['managed-tool-capacity'] = [5, 0];
+        vectors['managed-call-capacity'] = [32, 0];
+        await expect(
+          result(originalPairCapacity(INTERNAL3_QUALIFICATION_SCOPE.profile)),
+        ).resolves.toBeUndefined();
         expect(derived).toEqual(Object.keys(vectors));
       }
     },

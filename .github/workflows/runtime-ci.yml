@@ -846,6 +846,80 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc strace
+      - name: Authenticate original pair and prepare exact hosted Runner proof
+        id: r7_runner_setup
+        if: ${{ steps.request.outputs.exact_runner == 'true' }}
+        working-directory: control
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD: ${{ github.workflow_sha }}
+          WORKFLOW_HEAD: ${{ github.workflow_sha }}
+          QUALIFIER_COMMIT: ${{ inputs.qualifier-commit }}
+          QUALIFICATION_PAIR_SHA256: ${{ inputs.qualification-pair-sha256 }}
+          APR_R7_RUNNER_ACTION: '343d2db6e2a4976bde2b2aeae531f8626bb478d3'
+          APR_R7_RUNNER_INPUTS: ${{ runner.temp }}/r7-v2-inputs
+          APR_R7_RUNNER_ARTIFACTS: ${{ runner.temp }}/r7-v2-artifacts
+        run: PATH="$RUNNER_TEMP/r7-v2-gh:$PATH" node tests/distribution/composite-hosted-setup.mjs
+      - name: Exact installed Action on GitHub Runner valid
+        id: r7_runner_valid
+        if: ${{ steps.r7_runner_setup.outcome == 'success' }}
+        continue-on-error: true
+        uses: SolusQuest/agentic-pr-review/.github/actions/agentic-pr-review@343d2db6e2a4976bde2b2aeae531f8626bb478d3
+        with:
+          pr-number: '344'
+        env:
+          NODE_OPTIONS: ${{ steps.r7_runner_setup.outputs.preload }}
+          APR_A1_COMPOSITE_CONFIG: ${{ steps.r7_runner_setup.outputs.config }}
+          APR_A1_CASE: valid
+      - name: Exact installed Action on GitHub Runner invalid-input
+        id: r7_runner_invalid_input
+        if: ${{ steps.r7_runner_setup.outcome == 'success' }}
+        continue-on-error: true
+        uses: SolusQuest/agentic-pr-review/.github/actions/agentic-pr-review@343d2db6e2a4976bde2b2aeae531f8626bb478d3
+        with:
+          pr-number: '01'
+        env:
+          NODE_OPTIONS: ${{ steps.r7_runner_setup.outputs.preload }}
+          APR_A1_COMPOSITE_CONFIG: ${{ steps.r7_runner_setup.outputs.config }}
+          APR_A1_CASE: invalid-input
+      - name: Exact installed Action on GitHub Runner unbound
+        id: r7_runner_unbound
+        if: ${{ steps.r7_runner_setup.outcome == 'success' }}
+        continue-on-error: true
+        uses: SolusQuest/agentic-pr-review/.github/actions/agentic-pr-review@343d2db6e2a4976bde2b2aeae531f8626bb478d3
+        with:
+          pr-number: '344'
+        env:
+          NODE_OPTIONS: ${{ steps.r7_runner_setup.outputs.preload }}
+          APR_A1_COMPOSITE_CONFIG: ${{ steps.r7_runner_setup.outputs.config }}
+          APR_A1_CASE: unbound
+      - name: Exact installed Action on GitHub Runner missing-capability
+        id: r7_runner_missing_capability
+        if: ${{ steps.r7_runner_setup.outcome == 'success' }}
+        continue-on-error: true
+        uses: SolusQuest/agentic-pr-review/.github/actions/agentic-pr-review@343d2db6e2a4976bde2b2aeae531f8626bb478d3
+        with:
+          pr-number: '344'
+        env:
+          NODE_OPTIONS: ${{ steps.r7_runner_setup.outputs.preload }}
+          APR_A1_COMPOSITE_CONFIG: ${{ steps.r7_runner_setup.outputs.config }}
+          APR_A1_CASE: missing-capability
+      - name: Verify exact Runner mappings and loopback-only SDK execution
+        if: ${{ always() && steps.r7_runner_setup.outcome == 'success' }}
+        working-directory: control
+        env:
+          EXPECTED_HEAD: ${{ github.workflow_sha }}
+          APR_A1_COMPOSITE_CONFIG: ${{ steps.r7_runner_setup.outputs.config }}
+          APR_R7_RUNNER_OUTPUT: ${{ runner.temp }}/r7-v2-inputs/runner-proof.json
+          APR_A1_OUTCOME_VALID: ${{ steps.r7_runner_valid.outcome }}
+          APR_A1_OUTPUT_VALID: ${{ toJSON(steps.r7_runner_valid.outputs) }}
+          APR_A1_OUTCOME_INVALID_INPUT: ${{ steps.r7_runner_invalid_input.outcome }}
+          APR_A1_OUTPUT_INVALID_INPUT: ${{ toJSON(steps.r7_runner_invalid_input.outputs) }}
+          APR_A1_OUTCOME_UNBOUND: ${{ steps.r7_runner_unbound.outcome }}
+          APR_A1_OUTPUT_UNBOUND: ${{ toJSON(steps.r7_runner_unbound.outputs) }}
+          APR_A1_OUTCOME_MISSING_CAPABILITY: ${{ steps.r7_runner_missing_capability.outcome }}
+          APR_A1_OUTPUT_MISSING_CAPABILITY: ${{ toJSON(steps.r7_runner_missing_capability.outputs) }}
+        run: node tests/distribution/composite-hosted-verify.mjs
       - name: Execute unchanged original B and exact composite T in isolated consumer
         id: qualify
         env:
