@@ -4,7 +4,7 @@ import { json, readBody } from './github-fixture.mjs';
 import { githubKey, providerKey, stateKey } from './official-platform.mjs';
 export const reasoningCanary = 'PRIVATE_D5_REASONING_CANARY';
 const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export function createProviderFixture(github, transaction) {
+export function createProviderFixture(github, transaction, capacity = null) {
   let requests = [],
     previousContext = null,
     context = null,
@@ -50,14 +50,21 @@ export function createProviderFixture(github, transaction) {
         'read_file',
         'search_text',
       ]);
-      assert.ok(body.messages.length <= 32);
+      const pressure = mode === 'call-capacity' || mode === 'tool-capacity';
+      assert.ok(body.messages.length <= (pressure ? (capacity?.providerInputs ?? 32) : 32));
       const extended = ['useful-six', 'call-capacity', 'tool-capacity', 'batch-capacity'].includes(
         mode,
       );
       const repair = mode === 'malformed-final-repair';
       const malformed = mode === 'malformed-final' || repair;
       const maximum =
-        mode === 'tool-capacity' || repair ? 3 : mode === 'batch-capacity' ? 1 : extended ? 6 : 2;
+        {
+          'tool-capacity': capacity ? Math.ceil(capacity.tools / capacity.batch) + 1 : 3,
+          'call-capacity': capacity?.calls ?? 6,
+          'batch-capacity': 1,
+          'useful-six': 6,
+          'malformed-final-repair': 3,
+        }[mode] ?? 2;
       assert.ok(requests.length < maximum);
       if (!requests.length && previousContext) {
         assert.ok(body.messages.length > previousContext.length);
@@ -111,11 +118,16 @@ export function createProviderFixture(github, transaction) {
           mode === 'useful-six'
             ? sequence[requests.length - 1]
             : mode === 'tool-capacity'
-              ? [file(paths[ordinal][1]), file(paths[ordinal][1]), file(paths[ordinal][1])]
+              ? Array.from({ length: capacity?.batch ?? 3 }, () => file(paths[ordinal][1]))
               : mode === 'call-capacity'
                 ? [file(paths[ordinal][1])]
                 : mode === 'batch-capacity'
-                  ? [...ordinary, file(paths[ordinal][1])]
+                  ? [
+                      ...ordinary,
+                      ...Array.from({ length: (capacity?.batch ?? 3) - 2 }, () =>
+                        file(paths[ordinal][1]),
+                      ),
+                    ]
                   : ordinary;
         message = {
           role: 'assistant',

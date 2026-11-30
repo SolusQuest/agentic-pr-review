@@ -9,7 +9,7 @@ import {
   parseExpectedChecks,
   parseFinalizedPair,
   qualificationBindings,
-  QUALIFICATION_SCOPE,
+  qualificationScopeFor,
   PAIR_LIMITS,
 } from './finalized-pair.format.mjs';
 
@@ -23,7 +23,8 @@ export function qualificationEvidence({
   refusalReason = null,
 }) {
   const pair = parseFinalizedPair(pairBytes, pairSha256);
-  const manifest = parseExpectedChecks(expectedChecksBytes);
+  const scope = qualificationScopeFor(pair.payload.identity);
+  const manifest = parseExpectedChecks(expectedChecksBytes, scope);
   requireThat(observations instanceof Map && observations.size > 0, 'qualification_scope_unknown');
   const ids = new Set(manifest.checks.map((check) => check.id));
   requireThat(
@@ -58,7 +59,7 @@ export function qualificationEvidence({
       formatVersion: 1,
       kind: 'r7-qualification-case-results',
       pairSha256,
-      scope: QUALIFICATION_SCOPE,
+      scope,
       expectedChecksSha256,
       checks,
     }),
@@ -70,7 +71,7 @@ export function qualificationEvidence({
       kind: 'r7-qualification-receipt',
       pairSha256,
       bindings: qualificationBindings(pair),
-      scope: QUALIFICATION_SCOPE,
+      scope,
       executionKind,
       producer,
       expectedChecksSha256,

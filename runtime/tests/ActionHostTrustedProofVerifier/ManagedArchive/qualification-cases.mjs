@@ -1,5 +1,29 @@
 // Exact-pair additions use the existing archive consumer, not a second runner.
-import { QUALIFICATION_SCOPE } from '../../../../scripts/release/finalized-pair.format.mjs';
+import {
+  INTERNAL3_QUALIFICATION_SCOPE,
+  QUALIFICATION_SCOPE,
+} from '../../../../scripts/release/finalized-pair.format.mjs';
+
+const internal3Capacity = Object.freeze({
+  calls: 32,
+  tools: 64,
+  batch: 16,
+  providerInputs: 384,
+  repair: true,
+});
+const historicalCapacity = Object.freeze({
+  calls: 6,
+  tools: 6,
+  batch: 3,
+  providerInputs: 32,
+  repair: false,
+});
+
+export function originalPairCapacity(profile) {
+  if (profile === INTERNAL3_QUALIFICATION_SCOPE.profile) return internal3Capacity;
+  if (profile === QUALIFICATION_SCOPE.profile) return historicalCapacity;
+  throw new Error('qualification_profile_unknown');
+}
 
 const groups = {
   review: 'fresh-restored-review',
@@ -87,3 +111,7 @@ export const qualificationManifest = Object.freeze({
   scope: QUALIFICATION_SCOPE,
   checks: qualificationChecks,
 });
+
+export function qualificationManifestFor(scope) {
+  return { ...qualificationManifest, scope };
+}

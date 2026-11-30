@@ -21,7 +21,11 @@ import { CAPS, inspectCandidate, parseCanonical } from '../../../../scripts/rele
 import { ACTION_ROOT, ACTION_ASSETS } from '../../../../scripts/release/finalized-pair.format.mjs';
 import { fixtureRuntimePolicy, runIsolatedFixture } from './verify-network.mjs';
 import { prepareCutoverSupport } from './cutover-proof.mjs';
-import { originalCases, ORIGINAL_PAIR_CASE_COUNT } from './qualification-cases.mjs';
+import {
+  originalCases,
+  originalPairCapacity,
+  ORIGINAL_PAIR_CASE_COUNT,
+} from './qualification-cases.mjs';
 
 // Accepted actual Runner/H2 installed Action, retained on main. Its seven
 // composition assets equal the e96876a Action in Runner run 39972608852.
@@ -180,6 +184,26 @@ export async function runnerEvidence(repo, pair) {
     await rm(root, { recursive: true, force: true });
   }
 }
+export async function exactRunnerEvidence(file, pair, pairSha256, workflowCommit) {
+  const maximum = 8192;
+  const proof = parseCanonical(await readBoundedFile(file, maximum), maximum);
+  assert.deepEqual(proof, {
+    formatVersion: 1,
+    kind: 'r7-exact-runner-execution',
+    pairSha256,
+    workflowCommit,
+    actionCommit: pair.action.commit,
+    archiveSha256: pair.payload.archiveSha256,
+    assets: Object.fromEntries(pair.action.assets.map(({ path, sha256 }) => [path, sha256])),
+    cases: [
+      { name: 'valid', status: 'skipped_untrusted_event' },
+      { name: 'invalid-input', status: 'configuration_invalid' },
+      { name: 'unbound', status: '' },
+      { name: 'missing-capability', status: 'failed' },
+    ],
+  });
+  return { ...proof, reusable: true, reuseMode: 'exact-current-execution' };
+}
 export function supportsRuntime(pair) {
   return canonicalJson(pair.action.runtime.policy) === canonicalJson(fixtureRuntimePolicy);
 }
@@ -289,9 +313,10 @@ export function originalPairObservations(facts, pair, pairSha256) {
   assert.equal(facts.external_routes, 0);
   assert.equal(facts.sdk_count, 0);
   assert.equal(facts.live_provider_requests, 0);
-  assert.equal(facts.profile, 'cr1-solus-internal4-dev');
-  assert.equal(facts.context_format, 2);
-  assert.equal(facts.context_compatibility, 1);
+  assert.equal(facts.profile, pair.qualification.profile);
+  assert.equal(facts.context_format, pair.qualification.contextFormat);
+  assert.equal(facts.context_compatibility, pair.qualification.contextCompatibility);
+  const capacity = originalPairCapacity(facts.profile);
   assert.deepEqual(
     facts.checked_action_assets,
     Object.fromEntries(pair.action.assets.map((asset) => [asset.path, asset.sha256])),
@@ -305,7 +330,7 @@ export function originalPairObservations(facts, pair, pairSha256) {
     assert.ok(c && statuses.has(c.status));
     assert.ok(c.completion_status === null || statuses.has(c.completion_status));
     assert.ok(c.exit === null || (Number.isInteger(c.exit) && c.exit >= 0 && c.exit <= 255));
-    assert.ok(Number.isInteger(c.sends) && c.sends >= 0 && c.sends <= 6);
+    assert.ok(Number.isInteger(c.sends) && c.sends >= 0 && c.sends <= capacity.calls);
     assert.equal(typeof c.actual_host, 'boolean');
     assert.match(c.outputs_sha256, /^[a-f0-9]{64}$/);
     // Only the closed, sanitized case projection is hashed, never raw audit,

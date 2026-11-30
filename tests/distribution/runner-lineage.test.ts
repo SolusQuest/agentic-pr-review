@@ -17,15 +17,57 @@ import {
 } from '../../scripts/build-action.mjs';
 import { canonicalJson, sha256 } from '../../scripts/release/build-payload.format.mjs';
 import {
+  exactRunnerEvidence,
   runnerEvidence,
   RUNNER_ACTION,
 } from '../../runtime/tests/ActionHostTrustedProofVerifier/ManagedArchive/qualify-original-pair.mjs';
+import { ACTION_ASSETS } from '../../scripts/release/finalized-pair.format.mjs';
 
 const roots: string[] = [];
 const action = '.github/actions/agentic-pr-review';
 const bundleNames = ['index.js', 'sdk-upload.js', 'prepare.js', 'cleanup.js'];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+test('new Runner evidence binds all eight installed assets and exact original pair', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'apr-exact-runner-'));
+  roots.push(root);
+  const file = join(root, 'runner-proof.json');
+  const pairSha256 = 'a'.repeat(64);
+  const workflowCommit = 'b'.repeat(40);
+  const actionCommit = 'c'.repeat(40);
+  const archiveSha256 = 'd'.repeat(64);
+  const assets = ACTION_ASSETS.map(([path]) => ({ path, sha256: sha256(path) }));
+  const pair = { action: { commit: actionCommit, assets }, payload: { archiveSha256 } };
+  const proof = {
+    formatVersion: 1,
+    kind: 'r7-exact-runner-execution',
+    pairSha256,
+    workflowCommit,
+    actionCommit,
+    archiveSha256,
+    assets: Object.fromEntries(assets.map(({ path, sha256 }) => [path, sha256])),
+    cases: [
+      { name: 'valid', status: 'skipped_untrusted_event' },
+      { name: 'invalid-input', status: 'configuration_invalid' },
+      { name: 'unbound', status: '' },
+      { name: 'missing-capability', status: 'failed' },
+    ],
+  };
+  const read = () => exactRunnerEvidence(file, pair, pairSha256, workflowCommit);
+  writeFileSync(file, canonicalJson(proof));
+  await expect(read()).resolves.toMatchObject({ reuseMode: 'exact-current-execution' });
+  for (const invalid of [
+    { ...proof, pairSha256: '1'.repeat(64) },
+    { ...proof, actionCommit: RUNNER_ACTION },
+    { ...proof, workflowCommit: '2'.repeat(40) },
+    { ...proof, archiveSha256: '3'.repeat(64) },
+    { ...proof, assets: { ...proof.assets, 'payload-map.json': '4'.repeat(64) } },
+    { ...proof, cases: proof.cases.slice(0, -1) },
+  ]) {
+    writeFileSync(file, canonicalJson(invalid));
+    await expect(read()).rejects.toThrow();
+  }
 });
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'apr-lineage-test-')));

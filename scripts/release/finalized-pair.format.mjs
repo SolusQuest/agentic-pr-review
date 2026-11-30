@@ -68,6 +68,19 @@ export const QUALIFICATION_SCOPE = Object.freeze({
   contextCompatibility: 1,
   groups: CHECK_GROUPS,
 });
+export const INTERNAL3_QUALIFICATION_SCOPE = Object.freeze({
+  ...QUALIFICATION_SCOPE,
+  profile: 'cr1-solus-internal5-cap',
+});
+export function qualificationScopeFor(identity) {
+  if (identity?.releaseVersion !== 'v0.2.0-internal.3') return QUALIFICATION_SCOPE;
+  requireThat(
+    identity.sourceCommit === 'ed099eb05e67397dd3364de478ee8dc1e6ee5ad3' &&
+      identity.sourceTree === 'c2a1324fa73006ec3741cffc7ffd54b43a194018',
+    'qualification_profile_source_drift',
+  );
+  return INTERNAL3_QUALIFICATION_SCOPE;
+}
 export function exact(value, names, code = 'finalization_shape_invalid') {
   requireThat(
     value &&
@@ -157,7 +170,10 @@ export function validatePair(pair) {
     pair.formatVersion === 1 &&
       pair.kind === 'r7-finalized-pair' &&
       pair.repository === REPOSITORY &&
-      same(pair.qualification, { state: 'unqualified', ...QUALIFICATION_SCOPE }),
+      same(pair.qualification, {
+        state: 'unqualified',
+        ...qualificationScopeFor(pair.payload?.identity),
+      }),
     'finalization_pair_invalid',
   );
   validateProducer(pair.producer);
@@ -281,13 +297,13 @@ export function qualificationBindings(pair) {
     runtimePolicySha256: pair.action.runtimePolicySha256,
   };
 }
-export function parseExpectedChecks(bytes) {
+export function parseExpectedChecks(bytes, scope = QUALIFICATION_SCOPE) {
   const manifest = parseCanonical(bytes, PAIR_LIMITS.expectedChecks);
   exact(manifest, ['formatVersion', 'kind', 'scope', 'checks']);
   requireThat(
     manifest.formatVersion === 1 &&
       manifest.kind === 'r7-qualification-checks' &&
-      same(manifest.scope, QUALIFICATION_SCOPE) &&
+      same(manifest.scope, scope) &&
       Array.isArray(manifest.checks) &&
       manifest.checks.length >= CHECK_GROUPS.length &&
       manifest.checks.length <= PAIR_LIMITS.cases,
@@ -497,6 +513,7 @@ export function inspectQualificationContent({
   evidence,
 }) {
   const pair = parseFinalizedPair(pairBytes, pairSha256);
+  const scope = qualificationScopeFor(pair.payload.identity);
   digest(receiptBytes, receiptSha256, PAIR_LIMITS.receipt);
   const receipt = parseCanonical(receiptBytes, PAIR_LIMITS.receipt);
   exact(receipt, [
@@ -518,12 +535,12 @@ export function inspectQualificationContent({
       receipt.kind === 'r7-qualification-receipt' &&
       receipt.pairSha256 === pairSha256 &&
       same(receipt.bindings, qualificationBindings(pair)) &&
-      same(receipt.scope, QUALIFICATION_SCOPE) &&
+      same(receipt.scope, scope) &&
       ['synthetic', 'original-candidate'].includes(receipt.executionKind),
     'qualification_receipt_identity_drift',
   );
   validateQualificationProducer(receipt.producer);
-  const expected = parseExpectedChecks(expectedChecksBytes);
+  const expected = parseExpectedChecks(expectedChecksBytes, scope);
   requireThat(
     sha256(expectedChecksBytes) === receipt.expectedChecksSha256 &&
       receipt.checkCount === expected.checks.length,
@@ -543,7 +560,7 @@ export function inspectQualificationContent({
     results.formatVersion === 1 &&
       results.kind === 'r7-qualification-case-results' &&
       results.pairSha256 === pairSha256 &&
-      same(results.scope, QUALIFICATION_SCOPE) &&
+      same(results.scope, scope) &&
       results.expectedChecksSha256 === receipt.expectedChecksSha256 &&
       Array.isArray(results.checks) &&
       results.checks.length === expected.checks.length &&

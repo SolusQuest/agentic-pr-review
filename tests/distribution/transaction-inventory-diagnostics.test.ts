@@ -505,8 +505,13 @@ async function verifyScopeLifetimes(root: string, dotnet: string, dll: string) {
     'provider',
     'run',
     'inspectTransaction',
+    'capacity',
     `return async () => {${accounting}\n${capacity}\n};`,
-  )(assert, { restore: () => {} }, github, provider, run, inspect);
+  )(assert, { restore: () => {} }, github, provider, run, inspect, {
+    calls: 6,
+    tools: 6,
+    batch: 3,
+  });
   current = b;
   facts(workflowB);
   // RED on the old pure-decode implementation; GREEN derives each closed case.
