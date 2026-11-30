@@ -110,6 +110,11 @@ const internal3Identity = {
   sourceCommit: 'ed099eb05e67397dd3364de478ee8dc1e6ee5ad3',
   sourceTree: 'c2a1324fa73006ec3741cffc7ffd54b43a194018',
 };
+const internal5Identity = {
+  releaseVersion: 'v0.2.0-internal.5',
+  sourceCommit: '9ef8269297c7eaa80597a6e3af506a6ae2dcb6cc',
+  sourceTree: '6dde9ec72c61c5005be75aab79fb170367711e48',
+};
 async function fixture() {
   const f = finalizationFixture();
   roots.push(f.root);
@@ -249,6 +254,24 @@ describe('exact-pair qualifier producer (synthetic service identities only)', ()
       );
     }
     expect(selected('v0.2.0-internal.2', 'e'.repeat(40))).toBe(false);
+  });
+  test('diagnostic release requires its exact payload and the admitted Runner source', () => {
+    expect(qualificationScopeFor(internal5Identity)).toBe(INTERNAL5_QUALIFICATION_SCOPE);
+    for (const drift of [
+      { sourceCommit: internal3Identity.sourceCommit },
+      { sourceTree: internal3Identity.sourceTree },
+    ])
+      expect(() => qualificationScopeFor({ ...internal5Identity, ...drift })).toThrow(
+        'qualification_profile_source_drift',
+      );
+    const pair = {
+      payload: { identity: internal5Identity },
+      action: { commit: exactRunnerAction },
+    };
+    expect(exactRunnerFor(pair)).toBe(true);
+    expect(() => exactRunnerFor({ ...pair, action: { commit: 'e'.repeat(40) } })).toThrow(
+      'qualification_runner_pin_drift',
+    );
   });
   test('new pair with a stale workflow pin stops before remote reads and input writes', async () => {
     const x = await fixture();

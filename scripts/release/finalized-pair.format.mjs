@@ -73,11 +73,15 @@ export const INTERNAL5_QUALIFICATION_SCOPE = Object.freeze({
   profile: 'cr1-solus-internal5-cap',
 });
 export function qualificationScopeFor(identity) {
-  if (!['v0.2.0-internal.3', 'v0.2.0-internal.4'].includes(identity?.releaseVersion))
+  const version = identity?.releaseVersion;
+  if (!['v0.2.0-internal.3', 'v0.2.0-internal.4', 'v0.2.0-internal.5'].includes(version))
     return QUALIFICATION_SCOPE;
+  const [sourceCommit, sourceTree] =
+    version === 'v0.2.0-internal.5'
+      ? ['9ef8269297c7eaa80597a6e3af506a6ae2dcb6cc', '6dde9ec72c61c5005be75aab79fb170367711e48']
+      : ['ed099eb05e67397dd3364de478ee8dc1e6ee5ad3', 'c2a1324fa73006ec3741cffc7ffd54b43a194018'];
   requireThat(
-    identity.sourceCommit === 'ed099eb05e67397dd3364de478ee8dc1e6ee5ad3' &&
-      identity.sourceTree === 'c2a1324fa73006ec3741cffc7ffd54b43a194018',
+    identity.sourceCommit === sourceCommit && identity.sourceTree === sourceTree,
     'qualification_profile_source_drift',
   );
   return INTERNAL5_QUALIFICATION_SCOPE;
