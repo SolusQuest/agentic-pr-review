@@ -32,9 +32,11 @@ import {
 import {
   admitQualifier,
   admitQualificationRequest,
+  exactRunnerFor,
   matchRequest,
   qualifyPair,
 } from '../../scripts/release/qualify-pair.mjs';
+import { exactRunnerAction } from '../../scripts/release/qualification-workflow.mjs';
 import { finalizationFixture } from '../release/finalization.fixtures.mjs';
 import {
   originalCases,
@@ -233,6 +235,48 @@ describe('exact-pair qualifier producer (synthetic service identities only)', ()
     expect(rule.term.test(field.replace(': 0', ': 1'))).toBe(false);
     expect(rule.term.test(field.replace(': 0', ': 0.5'))).toBe(false);
     expect(rule.term.test(assertion.replace(', 0)', ', 1)'))).toBe(false);
+  });
+  test('exact Runner admission refuses stale pins and keeps historical pairs separate', () => {
+    const selected = (releaseVersion: string, commit: string) =>
+      exactRunnerFor({
+        payload: { identity: { ...internal3Identity, releaseVersion } },
+        action: { commit },
+      });
+    for (const releaseVersion of ['v0.2.0-internal.3', 'v0.2.0-internal.4']) {
+      expect(selected(releaseVersion, exactRunnerAction)).toBe(true);
+      expect(() => selected(releaseVersion, 'e'.repeat(40))).toThrow(
+        'qualification_runner_pin_drift',
+      );
+    }
+    expect(selected('v0.2.0-internal.2', 'e'.repeat(40))).toBe(false);
+  });
+  test('new pair with a stale workflow pin stops before remote reads and input writes', async () => {
+    const x = await fixture();
+    const pair = JSON.parse(x.env.QUALIFICATION_PAIR);
+    const identity = pair.payload.identity;
+    const formerVersion = identity.releaseVersion;
+    Object.assign(identity, internal3Identity, { releaseVersion: 'v0.2.0-internal.4' });
+    identity.informationalVersion = identity.releaseVersion + '+build.' + identity.buildId;
+    pair.payload.archiveName = pair.payload.archiveName.replace(
+      formerVersion,
+      identity.releaseVersion,
+    );
+    pair.qualification = { state: 'unqualified', ...qualificationScopeFor(identity) };
+    const raw = canonicalJson(pair);
+    const output = join(x.f.root, 'rejected-inputs');
+    const githubOutput = join(x.f.root, 'rejected-github-output');
+    const calls = x.f.calls.length;
+    await expect(
+      admitQualificationRequest(x.f.repo, output, {
+        ...x.env,
+        QUALIFICATION_PAIR: raw,
+        QUALIFICATION_PAIR_SHA256: sha256(raw),
+        GITHUB_OUTPUT: githubOutput,
+      }),
+    ).rejects.toThrow('qualification_runner_pin_drift');
+    expect(x.f.calls).toHaveLength(calls);
+    expect(existsSync(output)).toBe(false);
+    expect(existsSync(githubOutput)).toBe(false);
   });
   test('canonical manifest enumerates every concrete case and all P3 groups', () => {
     const scope = qualificationScopeFor(internal3Identity);
