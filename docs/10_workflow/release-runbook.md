@@ -444,6 +444,16 @@ Successful tooling writes fresh `published-pair.json` and its detached SHA-256,
 with original IDs, protection projection, retained intent and public/runtime
 proof. Retain the record independently; no report is appended to locked assets.
 
+After a positively acknowledged intent upload, the original owner may repeat a
+complete empty artifact census up to five times within the existing deadline.
+An incomplete, invalid, conflicting or duplicate census stops. The owner must
+authenticate the exact uploaded ID and bytes before publication. Upload
+uncertainty cannot authorize publication or another upload. Protected failures
+report a fixed checkpoint, a bounded upload or write-response outcome, and a
+fixed guard code when available. A failed readback can report the earlier write
+response category. Credentials, exception text, and response bodies stay out
+of these diagnostics.
+
 A lost reply is reconciled by exact GETs, never mutation replay. The still-live
 original owner may proceed to its next never-dispatched operation after exact
 readback. Every new invocation with an existing batch is read-only: complete

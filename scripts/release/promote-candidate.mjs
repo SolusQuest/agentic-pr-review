@@ -3,6 +3,7 @@ import { appendFile, lstat, mkdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import { canonicalJson, sha256, validateReleaseVersion } from './build-payload.format.mjs';
 import { admitOutput } from './build-payload.mjs';
 import { decimal, REPOSITORY, REPOSITORY_ID, requireThat, timestamp } from './candidate.mjs';
@@ -26,11 +27,94 @@ import {
   PROMOTION_LIMITS,
   PUBLICATION_ENVIRONMENT,
 } from './promote-candidate.format.mjs';
-import { promotionHttp, verifyPublicRuntime } from './promote-candidate.http.mjs';
+import {
+  promotionHttp,
+  promotionWriteOutcome,
+  verifyPublicRuntime,
+} from './promote-candidate.http.mjs';
 import { GH_VERSION } from './verify-provenance.mjs';
 
 const ROOT = `/repos/${REPOSITORY}`;
 const runFile = promisify(execFile);
+const diagnostics = new WeakMap();
+const diagnosticCodes = new Set([
+  'promotion_authority_denied',
+  'promotion_authority_expired',
+  'promotion_environment_denied',
+  'promotion_immutable_protection_denied',
+  'promotion_action_protection_denied',
+  'promotion_protection_drift',
+  'promotion_draft_visibility_denied',
+  'promotion_token_isolation_denied',
+  'promotion_intent_not_visible',
+  'promotion_intent_write_unknown',
+  'promotion_recovery_incomplete',
+  'promotion_read_denied',
+  'promotion_transport_unknown',
+  'promotion_response_invalid',
+  'promotion_pagination_invalid',
+  'promotion_pagination_incomplete',
+  'promotion_asset_record_drift',
+  'promotion_public_bytes_drift',
+  'promotion_runtime_denied',
+  'promotion_release_verification_denied',
+  'promotion_payload_ref_missing',
+  'promotion_payload_ref_drift',
+  'promotion_action_ref_drift',
+  'promotion_publish_response_drift',
+  'promotion_tag_response_drift',
+  'stage_release_missing',
+  'stage_duplicate_release',
+  'stage_release_id_drift',
+  'stage_foreign_release',
+  'stage_asset_set_drift',
+  'stage_intent_ambiguous',
+  'stage_intent_identity_denied',
+  'stage_intent_transport_drift',
+  'stage_intent_invalid',
+  'stage_intent_drift',
+  'stage_intent_producer_denied',
+  'stage_artifact_transport_unknown',
+  'stage_raw_inventory_invalid',
+  'stage_raw_digest_invalid',
+  'stage_asset_bytes_drift',
+]);
+
+async function diagnose(progress, operation) {
+  try {
+    return await operation();
+  } catch (error) {
+    if (error instanceof Error && !diagnostics.has(error)) {
+      const code = Object.getOwnPropertyDescriptor(error, 'message')?.value;
+      diagnostics.set(error, {
+        checkpoint: progress.checkpoint,
+        outcome: progress.outcome,
+        code: diagnosticCodes.has(code) ? code : 'unknown',
+      });
+    }
+    throw error;
+  }
+}
+
+export function promotionDiagnostic(error) {
+  const record = diagnostics.get(error);
+  const { checkpoint = 'unknown', outcome = 'not_attempted', code = 'unknown' } = record ?? {};
+  return `candidate_promotion_denied checkpoint=${checkpoint} outcome=${outcome} code=${code}\n`;
+}
+
+async function readNewIntent(read, uploadedId, until) {
+  // Repeat only a complete empty census after the SDK positively identified
+  // the single upload. A conflicting or malformed census fails immediately.
+  let fence = await read();
+  for (let retry = 0; !fence && uploadedId && retry < 5; retry++) {
+    fresh(until - 1000);
+    await delay(1000);
+    fresh(until);
+    fence = await read();
+  }
+  requireThat(fence || !uploadedId, 'promotion_intent_not_visible');
+  return fence;
+}
 function capture(env) {
   const tokens = { publisher: env.R7_PUBLISH_TOKEN, protection: env.R7_PROTECTION_TOKEN };
   for (const name of ['R7_PUBLISH_TOKEN', 'R7_PROTECTION_TOKEN']) {
@@ -262,7 +346,12 @@ async function publicProof(input, r, evidence, publicHttp, output, env) {
     runtimePolicy: pair.action.runtime.policy,
   };
 }
-export async function promoteCandidate(input, env = process.env, adapters = {}) {
+export function promoteCandidate(input, env = process.env, adapters = {}) {
+  const progress = { checkpoint: 'authority', outcome: 'not_attempted' };
+  return diagnose(progress, () => performPromotion(input, env, adapters, progress));
+}
+
+async function performPromotion(input, env, adapters, progress) {
   const tokens = capture(env);
   const r = parsePromotionRequest(input.promotionRequestBytes, env.R7_PUBLISH_REQUEST_SHA256),
     producer = authority(input, env, r);
@@ -271,6 +360,7 @@ export async function promoteCandidate(input, env = process.env, adapters = {}) 
   const http = adapters.http ?? promotionHttp(tokens.publisher, 'publisher'),
     protectionHttp = adapters.protectionHttp ?? promotionHttp(tokens.protection, 'protection'),
     publicHttp = adapters.publicHttp ?? promotionHttp(null, 'public');
+  progress.checkpoint = 'publisher_access';
   const repository = await http.get(ROOT);
   requireThat(
     repository?.full_name === REPOSITORY &&
@@ -281,10 +371,12 @@ export async function promoteCandidate(input, env = process.env, adapters = {}) 
     'promotion_draft_visibility_denied',
   );
   await preflightPublication(r, http.get);
+  progress.checkpoint = 'protection';
   const protection = await readProtection(r, protectionHttp);
   const output = admitOutput(input.repo, input.output);
   await mkdir(output, { mode: 0o700 });
   const transport = adapters.transport ?? artifactTransport(output, env);
+  progress.checkpoint = 'staged_evidence';
   const original = r.stageRequest,
     pair = original.pair,
     initial = await http.get(`${ROOT}/releases/${r.stagedRecord.releaseId}`),
@@ -306,7 +398,9 @@ export async function promoteCandidate(input, env = process.env, adapters = {}) 
   fresh(until);
   const name = promotionIntentName(r),
     expected = promotionIntent(r, sha256(input.promotionRequestBytes), producer);
-  let fence = await intentMetadata(http, name, r, expected, transport, until);
+  const readIntent = () => intentMetadata(http, name, r, expected, transport, until);
+  progress.checkpoint = 'prior_intent';
+  let fence = await readIntent();
   async function check(publicPayload, complete) {
     fresh(until);
     requireThat(
@@ -331,20 +425,25 @@ export async function promoteCandidate(input, env = process.env, adapters = {}) 
     // Every subsequent process is READ ONLY, including same run/attempt and new nonces.
     until = Math.min(until, timestamp(fence.expiresAt));
     requireThat(phase === 'public', 'promotion_recovery_incomplete');
+    progress.checkpoint = 'recovery_readback';
     await check(true, true);
   } else {
     requireThat(
       env.RELEASE_OPERATION === 'promote' && phase === 'draft',
       'promotion_intent_missing',
     );
+    progress.checkpoint = 'pre_intent_checks';
     await check(false, false);
     requireThat(
       env.RUNNER_TEMP && (await lstat(env.RUNNER_TEMP)).isDirectory(),
       'promotion_claim_denied',
     );
+    progress.checkpoint = 'intent_claim';
     const bytes = Buffer.from(canonicalJson(expected));
     await durableFile(join(env.RUNNER_TEMP, name + '.claim'), bytes);
     let uploadedId = null;
+    progress.checkpoint = 'intent_upload';
+    progress.outcome = 'upload_unconfirmed';
     try {
       uploadedId = await transport.upload(
         name,
@@ -354,7 +453,9 @@ export async function promoteCandidate(input, env = process.env, adapters = {}) 
     } catch {
       /* Unknown persistence never authorizes a write. */
     }
-    fence = await intentMetadata(http, name, r, expected, transport, until);
+    if (uploadedId) progress.outcome = 'upload_acknowledged';
+    progress.checkpoint = 'intent_readback';
+    fence = await readNewIntent(readIntent, uploadedId, until);
     requireThat(
       uploadedId &&
         fence?.artifactId === uploadedId &&
@@ -363,17 +464,23 @@ export async function promoteCandidate(input, env = process.env, adapters = {}) 
       'promotion_intent_write_unknown',
     );
     until = Math.min(until, timestamp(fence.expiresAt));
+    progress.checkpoint = 'pre_publish_checks';
+    progress.outcome = 'not_attempted';
     await check(false, false);
     let response = null;
+    progress.checkpoint = 'publish_request';
     try {
       response = await http.patch(`${ROOT}/releases/${evidence.state.id}`, {
         draft: false,
         prerelease: true,
         make_latest: 'false',
       });
-    } catch {
+      progress.outcome = 'response_confirmed';
+    } catch (error) {
+      progress.outcome = promotionWriteOutcome(error);
       /* One PATCH. Exact readback is the only permitted reconciliation. */
     }
+    progress.checkpoint = 'publish_readback';
     const state = await check(true, false);
     requireThat(
       !response ||
@@ -387,18 +494,25 @@ export async function promoteCandidate(input, env = process.env, adapters = {}) 
       'promotion_publish_response_drift',
     );
   }
+  progress.checkpoint = 'public_verification';
+  progress.outcome = 'not_attempted';
   const proof = await publicProof(input, r, evidence, publicHttp, output, env);
   if (phase === 'draft') {
+    progress.checkpoint = 'pre_tag_checks';
     await check(true, false);
     let response = null;
+    progress.checkpoint = 'tag_request';
     try {
       response = await http.post(ROOT + '/git/refs', {
         ref: 'refs/tags/' + input.releaseVersion,
         sha: pair.action.commit,
       });
-    } catch {
+      progress.outcome = 'response_confirmed';
+    } catch (error) {
+      progress.outcome = promotionWriteOutcome(error);
       /* One POST. An absent/unknown ref is not authority to replay. */
     }
+    progress.checkpoint = 'tag_readback';
     await check(true, true);
     requireThat(
       !response ||
@@ -408,7 +522,9 @@ export async function promoteCandidate(input, env = process.env, adapters = {}) 
       'promotion_tag_response_drift',
     );
   }
+  progress.checkpoint = 'final_readback';
   await check(true, true);
+  progress.checkpoint = 'record_write';
   const result = {
     formatVersion: 1,
     kind: 'r7-published-pair',
@@ -446,7 +562,12 @@ export async function promoteCandidate(input, env = process.env, adapters = {}) 
     );
   return { publishedSha256: hash, releaseId: evidence.state.id };
 }
-export async function main(argv = process.argv.slice(2), env = process.env) {
+export function main(argv = process.argv.slice(2), env = process.env) {
+  const progress = { checkpoint: 'request', outcome: 'not_attempted' };
+  return diagnose(progress, () => runWorkflow(argv, env, progress));
+}
+
+async function runWorkflow(argv, env, progress) {
   const tokens = capture(env);
   requireThat(
     argv.length === 7 &&
@@ -467,11 +588,15 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
       output: argv[6],
       promotionRequestBytes: requestBytes,
     };
+  progress.checkpoint = 'authority';
   authority(input, modeEnv, r);
   fresh(timestamp(r.validUntil));
+  progress.checkpoint = 'environment';
   await preflightPublication(r, promotionHttp(env.GITHUB_TOKEN, 'preflight').get);
   if (argv[0] === 'preflight') return { environmentAdmitted: true };
+  progress.checkpoint = 'credential_isolation';
   isolate(tokens, env);
+  progress.checkpoint = 'input_acquisition';
   const scratch = admitOutput(repo, input.output + '-inputs');
   await mkdir(scratch, { mode: 0o700 });
   const paths = await acquire(r.stageRequest, scratch, env);
@@ -483,8 +608,8 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main()
     .then((r) => process.stdout.write(canonicalJson(r)))
-    .catch(() => {
-      process.stderr.write('candidate_promotion_denied\n');
+    .catch((error) => {
+      process.stderr.write(promotionDiagnostic(error));
       process.exitCode = 1;
     });
 }

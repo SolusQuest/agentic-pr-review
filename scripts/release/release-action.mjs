@@ -307,7 +307,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           : process.env.INPUT_PHASE === 'stage'
             ? staging.stagingDiagnostic(error)
             : process.env.INPUT_PHASE === 'promote'
-              ? 'candidate_promotion_denied\n'
+              ? promotion.promotionDiagnostic(error)
               : 'candidate_release_denied\n',
       );
       process.exitCode = 1;

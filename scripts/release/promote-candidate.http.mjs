@@ -3,6 +3,25 @@ import { decimal, REPOSITORY, requireThat } from './candidate.mjs';
 import { STAGE_LIMITS } from './stage-candidate.format.mjs';
 
 const ROOT = `/repos/${REPOSITORY}`;
+const writeFailures = new WeakMap();
+
+export function promotionWriteOutcome(error) {
+  return writeFailures.get(error) ?? 'response_unknown';
+}
+
+function writeRefusal(status) {
+  const error = new Error('promotion_write_unknown');
+  const known = [400, 401, 403, 404, 409, 422, 429];
+  writeFailures.set(
+    error,
+    known.includes(status)
+      ? `http_${status}`
+      : status >= 500 && status <= 599
+        ? 'http_5xx'
+        : 'http_other',
+  );
+  return error;
+}
 // Role-specific fixed routes. No retries, arbitrary URLs, settings writes,
 // release creation, upload, delete, ref update or credential-bearing redirects.
 export function promotionHttp(token, role) {
@@ -39,6 +58,7 @@ export function promotionHttp(token, role) {
       Accept: binary ? 'application/octet-stream' : 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
     };
+    if (method === 'GET') headers['Cache-Control'] = 'no-cache';
     if (token) headers.Authorization = `Bearer ${token}`;
     if (body) headers['Content-Type'] = 'application/json';
     try {
@@ -107,9 +127,12 @@ export function promotionHttp(token, role) {
     throw new Error('promotion_pagination_limit');
   }
   async function write(method, path, body) {
-    const r = await request(method, path, body),
-      raw = await bytes(r, 1048576);
-    requireThat(r.status === (method === 'PATCH' ? 200 : 201), 'promotion_write_unknown');
+    const r = await request(method, path, body);
+    if (r.status !== (method === 'PATCH' ? 200 : 201)) {
+      await r.body?.cancel().catch(() => {});
+      throw writeRefusal(r.status);
+    }
+    const raw = await bytes(r, 1048576);
     try {
       return JSON.parse(raw.toString('utf8'));
     } catch {

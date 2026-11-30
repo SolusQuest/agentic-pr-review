@@ -2,7 +2,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { canonicalJson, sha256 } from '../../scripts/release/build-payload.format.mjs';
-import { promoteCandidate } from '../../scripts/release/promote-candidate.mjs';
+import { promoteCandidate, promotionDiagnostic } from '../../scripts/release/promote-candidate.mjs';
 import {
   parsePromotionRequest,
   promotionIntentName,
@@ -177,6 +177,106 @@ describe('P5 synthetic immutable promotion, original bytes and tag-last recovery
       }),
     ).resolves.toEqual(result);
     expect(x.state.writes).toHaveLength(writes);
+  });
+  test('an acknowledged intent can settle after a complete empty read without upload replay', async () => {
+    const x = await fixture(true);
+    const fetch = globalThis.fetch;
+    let hidden = 0;
+    vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+      const path = new URL(url);
+      if (
+        path.searchParams.get('name') === promotionIntentName(x.request) &&
+        x.state.writes.length === 1 &&
+        hidden++ === 0
+      ) {
+        expect(options.headers).toHaveProperty('Cache-Control', 'no-cache');
+        return Response.json({ total_count: 0, artifacts: [] });
+      }
+      return fetch(url, options);
+    });
+    await expect(run(x)).resolves.toHaveProperty('releaseId', '801');
+    expect(hidden).toBe(2);
+    expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT', 'PATCH', 'POST']);
+  });
+  test('persistent invisibility stops after six reads and leaves the reservation consumed', async () => {
+    const x = await fixture();
+    const fetch = globalThis.fetch;
+    let reads = 0;
+    let hide = true;
+    vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+      if (
+        hide &&
+        x.state.writes.length === 1 &&
+        new URL(url).searchParams.get('name') === promotionIntentName(x.request)
+      ) {
+        reads++;
+        return Response.json({ total_count: 0, artifacts: [] });
+      }
+      return fetch(url, options);
+    });
+    const denied = await run(x).catch(promotionDiagnostic);
+    expect(denied).toBe(
+      'candidate_promotion_denied checkpoint=intent_readback outcome=upload_acknowledged code=promotion_intent_not_visible\n',
+    );
+    expect(reads).toBe(6);
+    hide = false;
+    await expect(run(x, x.again())).rejects.toThrow('promotion_recovery_incomplete');
+    expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT']);
+  }, 15000);
+  test('after upload, an inconsistent intent census is not treated as absence', async () => {
+    const x = await fixture();
+    const fetch = globalThis.fetch;
+    let reads = 0;
+    vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+      if (
+        x.state.writes.length === 1 &&
+        new URL(url).searchParams.get('name') === promotionIntentName(x.request)
+      ) {
+        reads++;
+        return Response.json({ total_count: 1, artifacts: [] });
+      }
+      return fetch(url, options);
+    });
+    const denied = await run(x).catch(promotionDiagnostic);
+    expect(denied).toBe(
+      'candidate_promotion_denied checkpoint=intent_readback outcome=upload_acknowledged code=promotion_pagination_incomplete\n',
+    );
+    expect(reads).toBe(1);
+    expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT']);
+  });
+  test('a failure in the pre-publish checks confirms no attempt and preserves a bounded reason', async () => {
+    const x = await fixture();
+    x.state.hook = ({ path, state }: any) => {
+      if (path.startsWith('/rulesets/') && state.writes.length === 1)
+        state.ruleset.enforcement = 'disabled';
+    };
+    const denied = await run(x).catch(promotionDiagnostic);
+    expect(denied).toBe(
+      'candidate_promotion_denied checkpoint=pre_publish_checks outcome=not_attempted code=promotion_action_protection_denied\n',
+    );
+    expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT']);
+  });
+  test('a refused publication records the HTTP outcome without printing the response or replaying the request', async () => {
+    const x = await fixture();
+    const fetch = globalThis.fetch;
+    let requests = 0;
+    vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+      if (options.method === 'PATCH') {
+        requests++;
+        return new Response('PRIVATE-RESPONSE-CANARY', { status: 403 });
+      }
+      return fetch(url, options);
+    });
+    const denied = await run(x).catch(promotionDiagnostic);
+    expect(denied).toBe(
+      'candidate_promotion_denied checkpoint=publish_readback outcome=http_403 code=promotion_payload_ref_missing\n',
+    );
+    expect(promotionDiagnostic(new Error('PRIVATE-ERROR-CANARY'))).toBe(
+      'candidate_promotion_denied checkpoint=unknown outcome=not_attempted code=unknown\n',
+    );
+    await expect(run(x, x.again())).rejects.toThrow('promotion_recovery_incomplete');
+    expect(requests).toBe(1);
+    expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT']);
   });
   test.each(['publish', 'tag'])(
     'lost committed %s reply reconciles exactly once',
