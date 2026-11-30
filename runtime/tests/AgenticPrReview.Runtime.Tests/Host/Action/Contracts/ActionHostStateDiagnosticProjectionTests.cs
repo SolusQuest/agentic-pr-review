@@ -1,0 +1,64 @@
+using System.Text;
+using AgenticPrReview.Runtime.ActionHost.Contracts;
+using AgenticPrReview.Runtime.ActionHost.Serialization;
+using AgenticPrReview.Runtime.Host.State;
+
+namespace AgenticPrReview.Runtime.Tests.Host.Action.Contracts;
+
+public sealed class ActionHostStateDiagnosticProjectionTests
+{
+    [Fact]
+    public void StateConflictIncludesOnlyTheFirstTypedStopInItsSummary()
+    {
+        var trace = new StateConflictTrace();
+        var completion = CreateFailure(ActionHostStatus.StateConflict);
+        trace.RecordCode(StateConflictStage.IntentAuthorization, "UNAPPROVED::error::private-canary");
+        trace.Record(StateConflictStage.RecoveryInventory, StateConflictReason.Conflict);
+        Assert.True(ActionHostJsonCodec.TryWriteCompletion(completion, out var plainBytes));
+        Assert.True(ActionHostJsonCodec.TryWriteCompletion(completion, out var diagnosedBytes, trace));
+        var plain = FinalProjectionAssertions.Read(plainBytes);
+        var diagnosed = FinalProjectionAssertions.Read(diagnosedBytes);
+        Assert.Equal(plain.Outputs, diagnosed.Outputs);
+        Assert.Equal(plain.ProcessExitCode, diagnosed.ProcessExitCode);
+        Assert.Equal(plain.Summary + "State diagnostic: stage=IntentAuthorization;reason=Unknown\n", diagnosed.Summary);
+        Assert.DoesNotContain("private-canary", Encoding.UTF8.GetString(diagnosedBytes), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AmbiguousStateUsesOnlyTheMatchingReconciliationStage()
+    {
+        var trace = new StateConflictTrace();
+        trace.Record(StateConflictStage.IntentCandidate, StateConflictReason.Invalid);
+        trace.NoteReconciliation(StateReconciliationDetail.ExactHeadUnavailable);
+        trace.RecordReconciliation(StateReconciliationStage.AcceptanceExactHead);
+        Assert.True(ActionHostJsonCodec.TryWriteCompletion(CreateFailure(ActionHostStatus.OutcomeAmbiguous), out var bytes, trace));
+        var summary = FinalProjectionAssertions.Read(bytes).Summary;
+        Assert.EndsWith("Reconciliation diagnostic: stage=AcceptanceExactHead;detail=ExactHeadUnavailable;terminal=Unknown\n", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("State diagnostic:", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("IntentCandidate", summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void StateTraceDoesNotChangeUnrelatedCompletions()
+    {
+        var completion = CreateFailure(ActionHostStatus.ProviderFailed);
+        var trace = new StateConflictTrace();
+        trace.Record(StateConflictStage.CandidatePreparation, StateConflictReason.Conflict);
+        Assert.True(ActionHostJsonCodec.TryWriteCompletion(completion, out var original));
+        Assert.True(ActionHostJsonCodec.TryWriteCompletion(completion, out var withTrace, trace));
+        Assert.Equal(original, withTrace);
+    }
+
+    private static ActionHostCompletion CreateFailure(ActionHostStatus status)
+    {
+        var disposition = status == ActionHostStatus.StateConflict
+            ? ActionHostStateDisposition.Conflict
+            : ActionHostStateDisposition.NotCommitted;
+        Assert.True(ActionHostStepSummary.TryCreate(null, null, null, disposition, out var summary));
+        Assert.True(ActionHostStatusRules.TryClassify(status, out _, out _, out var code));
+        Assert.NotNull(code);
+        Assert.True(ActionHostAnnotation.TryCreate(code.GetValueOrDefault(), out var annotation));
+        Assert.True(ActionHostCompletion.TryCreate("r4-h1", status, summary, [annotation!], out var completion));
+        return completion!;
+    }
+}
