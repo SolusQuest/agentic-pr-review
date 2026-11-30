@@ -255,7 +255,7 @@ describe('P4 workflow/transport authority and actual locked SDK codec', () => {
         phase === 'stage'
           ? 'candidate_staging_denied checkpoint=request code=unknown\n'
           : phase === 'promote'
-            ? 'candidate_promotion_denied\n'
+            ? 'candidate_promotion_denied checkpoint=request outcome=not_attempted code=unknown\n'
             : 'candidate_release_denied\n',
       );
     }

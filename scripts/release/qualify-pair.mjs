@@ -19,6 +19,7 @@ import {
 } from './candidate.mjs';
 import {
   CHECK_MANIFEST_PATH,
+  INTERNAL5_QUALIFICATION_SCOPE,
   PAIR_LIMITS,
   parseFinalizedPair,
   parseFinalizationRequest,
@@ -27,6 +28,7 @@ import {
 } from './finalized-pair.format.mjs';
 import { verifyFinalizedPair } from './finalize-candidate.mjs';
 import { qualificationEvidence, writeQualificationEvidence } from './qualification-evidence.mjs';
+import { exactRunnerAction } from './qualification-workflow.mjs';
 import {
   executeOriginalPair,
   exactRunnerEvidence,
@@ -103,11 +105,24 @@ export function matchRequest(pair, request) {
       'qualification_download_identity_invalid',
     );
 }
+export function exactRunnerFor(pair) {
+  const exactRunner =
+    qualificationScopeFor(pair.payload.identity) === INTERNAL5_QUALIFICATION_SCOPE;
+  // The binding merge creates T. A later qualifier revision must pin it before
+  // admission can download originals or select an installed Action step.
+  requireThat(
+    !exactRunner || pair.action.commit === exactRunnerAction,
+    'qualification_runner_pin_drift',
+  );
+  return exactRunner;
+}
+
 async function context(repo, pairBytes, pairSha256, requestBytes, env) {
   const producer = admitQualifier(repo, env.QUALIFIER_COMMIT, env);
   const pair = parseFinalizedPair(pairBytes, pairSha256);
   const request = parseFinalizationRequest(requestBytes);
   matchRequest(pair, request);
+  const exactRunner = exactRunnerFor(pair);
   requireThat(
     ![
       pair.payload.identity.sourceCommit,
@@ -137,7 +152,7 @@ async function context(repo, pairBytes, pairSha256, requestBytes, env) {
     ) && expectedChecksBytes.toString() === canonicalJson(qualificationManifestFor(scope)),
     'qualification_manifest_drift',
   );
-  return { producer, pair, request, get, expectedChecksBytes };
+  return { producer, pair, request, get, expectedChecksBytes, exactRunner };
 }
 export async function admitQualificationRequest(repo, output, env) {
   const pairBytes = Buffer.from(env.QUALIFICATION_PAIR ?? '');
@@ -152,7 +167,7 @@ export async function admitQualificationRequest(repo, output, env) {
   if (env.GITHUB_OUTPUT)
     await appendFile(
       env.GITHUB_OUTPUT,
-      `payload_id=${c.request.payloadId}\nmetadata_id=${c.request.metadataId}\nprovenance_id=${c.request.provenanceId}\nproducer_run_id=${c.pair.producer.runId}\nexact_runner=${c.pair.payload.identity.releaseVersion === 'v0.2.0-internal.3'}\n`,
+      `payload_id=${c.request.payloadId}\nmetadata_id=${c.request.metadataId}\nprovenance_id=${c.request.provenanceId}\nproducer_run_id=${c.pair.producer.runId}\nexact_runner=${c.exactRunner}\n`,
     );
   return { admitted: true, qualified: false };
 }
@@ -196,15 +211,14 @@ export async function qualifyPair(repo, inputDirectory, artifacts, output, env) 
       },
     ],
   ]);
-  const runner =
-    c.pair.payload.identity.releaseVersion === 'v0.2.0-internal.3'
-      ? await exactRunnerEvidence(
-          join(inputDirectory, 'runner-proof.json'),
-          c.pair,
-          pairSha256,
-          c.producer.workflowCommit,
-        )
-      : await runnerEvidence(repo, c.pair);
+  const runner = c.exactRunner
+    ? await exactRunnerEvidence(
+        join(inputDirectory, 'runner-proof.json'),
+        c.pair,
+        pairSha256,
+        c.producer.workflowCommit,
+      )
+    : await runnerEvidence(repo, c.pair);
   observations.set('composite-runner-reuse', {
     status: runner.reusable ? 'pass' : 'refused',
     observation: runner,

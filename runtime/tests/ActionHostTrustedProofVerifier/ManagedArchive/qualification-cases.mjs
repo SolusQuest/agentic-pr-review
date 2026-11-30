@@ -1,10 +1,10 @@
 // Exact-pair additions use the existing archive consumer, not a second runner.
 import {
-  INTERNAL3_QUALIFICATION_SCOPE,
+  INTERNAL5_QUALIFICATION_SCOPE,
   QUALIFICATION_SCOPE,
 } from '../../../../scripts/release/finalized-pair.format.mjs';
 
-const internal3Capacity = Object.freeze({
+const internal5Capacity = Object.freeze({
   calls: 32,
   tools: 64,
   batch: 16,
@@ -20,7 +20,7 @@ const historicalCapacity = Object.freeze({
 });
 
 export function originalPairCapacity(profile) {
-  if (profile === INTERNAL3_QUALIFICATION_SCOPE.profile) return internal3Capacity;
+  if (profile === INTERNAL5_QUALIFICATION_SCOPE.profile) return internal5Capacity;
   if (profile === QUALIFICATION_SCOPE.profile) return historicalCapacity;
   throw new Error('qualification_profile_unknown');
 }
