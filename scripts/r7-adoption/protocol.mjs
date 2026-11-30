@@ -3,6 +3,8 @@ import { canonicalJson, sha256 } from '../release/build-payload.format.mjs';
 import { hex, parseCanonical, timestamp } from '../release/candidate.mjs';
 import {
   exact,
+  INTERNAL5_QUALIFICATION_SCOPE,
+  QUALIFICATION_SCOPE,
   parseFinalizedPair,
   inspectQualificationArchive,
   inspectQualificationContent,
@@ -43,6 +45,67 @@ function reference(value) {
     typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:@/-]{0,127}$/.test(value),
     'reference_invalid',
   );
+}
+const capacityByProfile = new Map([
+  [
+    QUALIFICATION_SCOPE.profile,
+    Object.freeze({ calls: 6, tools: 6, batch: 3, seconds: 120, input: 65536, output: 8192 }),
+  ],
+  [
+    INTERNAL5_QUALIFICATION_SCOPE.profile,
+    Object.freeze({
+      calls: 32,
+      tools: 64,
+      batch: 16,
+      seconds: 1800,
+      input: 1179648,
+      output: 32768,
+    }),
+  ],
+]);
+
+export function validateInvocation(v, profile) {
+  const capacity = capacityByProfile.get(profile);
+  requireValue(capacity, 'profile_invalid');
+  shape(v, [
+    'profile',
+    'contextFormat',
+    'compatibility',
+    'maxModelCalls',
+    'maxProviderAttempts',
+    'maxWorkUnits',
+    'maxToolInvocations',
+    'maxToolsPerBatch',
+    'timeoutSeconds',
+    'maxUncachedInputTokens',
+    'maxCachedInputTokens',
+    'maxTotalInputTokens',
+    'maxOutputTokens',
+  ]);
+  requireValue(
+    v.profile === profile && v.contextFormat === 2 && v.compatibility === 1,
+    'profile_invalid',
+  );
+  for (const key of ['maxModelCalls', 'maxProviderAttempts', 'maxWorkUnits'])
+    integer(v[key], 1, capacity.calls);
+  integer(v.maxToolInvocations, 1, capacity.tools);
+  integer(v.maxToolsPerBatch, 1, capacity.batch);
+  integer(v.timeoutSeconds, 1, capacity.seconds);
+  for (const key of ['maxUncachedInputTokens', 'maxCachedInputTokens', 'maxTotalInputTokens'])
+    integer(v[key], 1, capacity.input);
+  integer(v.maxOutputTokens, 1, capacity.output);
+  // Only five review fields are configurable. Match the actual Solus request,
+  // rather than accepting an approval ceiling H1 cannot independently enforce.
+  requireValue(
+    v.maxProviderAttempts === v.maxModelCalls &&
+      v.maxWorkUnits === v.maxModelCalls &&
+      v.maxToolInvocations === capacity.tools &&
+      v.maxToolsPerBatch === capacity.batch &&
+      v.maxTotalInputTokens ===
+        Math.min(capacity.input, v.maxUncachedInputTokens + v.maxCachedInputTokens),
+    'unsupported_effective_limits',
+  );
+  return capacity;
 }
 export function parsePlan(
   bytes,
@@ -193,43 +256,8 @@ export function parsePlan(
     if (key === 'previousStateKeyRef' && p.credentials[key] === null) continue;
     reference(p.credentials[key]);
   }
-  shape(p.invocation, [
-    'profile',
-    'contextFormat',
-    'compatibility',
-    'maxModelCalls',
-    'maxProviderAttempts',
-    'maxWorkUnits',
-    'maxToolInvocations',
-    'maxToolsPerBatch',
-    'timeoutSeconds',
-    'maxUncachedInputTokens',
-    'maxCachedInputTokens',
-    'maxTotalInputTokens',
-    'maxOutputTokens',
-  ]);
   const v = p.invocation;
-  requireValue(
-    v.profile === 'cr1-solus-internal4-dev' && v.contextFormat === 2 && v.compatibility === 1,
-    'profile_invalid',
-  );
-  for (const key of ['maxModelCalls', 'maxProviderAttempts', 'maxWorkUnits', 'maxToolInvocations'])
-    integer(v[key], 1, 6);
-  integer(v.maxToolsPerBatch, 1, 3);
-  integer(v.timeoutSeconds, 1, 120);
-  for (const key of ['maxUncachedInputTokens', 'maxCachedInputTokens', 'maxTotalInputTokens'])
-    integer(v[key], 1, 65536);
-  integer(v.maxOutputTokens, 1, 8192);
-  // Only five review fields are configurable. Match the actual Solus request,
-  // rather than accepting an approval ceiling H1 cannot independently enforce.
-  requireValue(
-    v.maxProviderAttempts === v.maxModelCalls &&
-      v.maxWorkUnits === v.maxModelCalls &&
-      v.maxToolInvocations === 6 &&
-      v.maxToolsPerBatch === 3 &&
-      v.maxTotalInputTokens === Math.min(65536, v.maxUncachedInputTokens + v.maxCachedInputTokens),
-    'unsupported_effective_limits',
-  );
+  const capacity = validateInvocation(v, pair.qualification.profile);
   shape(p.campaign, [
     'maxRuns',
     'maxModelCalls',
@@ -241,8 +269,8 @@ export function parsePlan(
   ]);
   const b = p.campaign;
   integer(b.maxRuns, 1, LIMITS.runs);
-  integer(b.maxModelCalls, 1, LIMITS.runs * 6);
-  integer(b.maxProviderAttempts, 1, LIMITS.runs * 6);
+  integer(b.maxModelCalls, 1, LIMITS.runs * capacity.calls);
+  integer(b.maxProviderAttempts, 1, LIMITS.runs * capacity.calls);
   integer(b.wallSeconds, 1, 86400);
   requireValue(
     b.currency === 'USD' &&
