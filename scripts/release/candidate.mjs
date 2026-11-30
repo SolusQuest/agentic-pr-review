@@ -17,7 +17,7 @@ export const QUALIFICATION_WORKFLOW = '.github/workflows/runtime-ci.yml';
 export function verifyCandidateWorkflow(workflow) {
   requireThat(
     sha256(canonicalJson(workflow)) ===
-      'c1f81d9f07157eb97ba601b41d9b004f4045341c9e3687bb39e9ab7068e1b63d',
+      'ec8ca9276ccf6bf4e5d012ecfbc75319e97367076b8ca6fbe2c23650c82f8861',
     'candidate_workflow_topology_drift',
   );
   return true;

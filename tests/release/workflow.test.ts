@@ -137,6 +137,14 @@ describe('P1 prepare authority and ordinary credential-free CI', () => {
       actions: 'read',
     });
     const build = workflow.jobs['prepare-build'];
+    const tooling = build.steps.findIndex(
+      (step: any) => step.name === 'Verify current preparation tooling',
+    );
+    expect(tooling).toBeGreaterThan(0);
+    expect(build.steps[tooling - 1]).toMatchObject({
+      uses: 'actions/setup-dotnet@v5',
+      with: { 'dotnet-version': '10.0.109' },
+    });
     const restore = build.steps.find((step: any) => step.id === 'restore');
     expect(restore).toEqual({
       name: 'Restore and verify exact managed dependencies with bounded package-read authority',
