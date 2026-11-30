@@ -300,13 +300,13 @@ describe('P3 main/manual read-only finalization authority', () => {
     expect(ignored).not.toContain('scripts/release/');
     const bytes = readFileSync('.github/actions/agentic-pr-review/payload-map.json');
     expect(createHash('sha256').update(bytes).digest('hex')).toBe(
-      '4e3c3aa5c6496caf1bfd7c4c4e71b192025fe712d3c392d047ca02822c3a9989',
+      '9622bd716b1ddb36c014af0cf8dccb43ba6d8d20f17b01651f754de4c23899a2',
     );
     expect(JSON.parse(bytes.toString()).payload).toMatchObject({
-      archiveSha256: '9248811a680d5df1d2f9d37631d483a1c319603259e675efac3989d86529d27f',
+      archiveSha256: '13c511a516b5a47c06c1169d3d4195a09bae16f584a4d68ea7fd683420ed61b9',
       identity: {
-        sourceCommit: 'ed099eb05e67397dd3364de478ee8dc1e6ee5ad3',
-        releaseVersion: 'v0.2.0-internal.4',
+        sourceCommit: '9ef8269297c7eaa80597a6e3af506a6ae2dcb6cc',
+        releaseVersion: 'v0.2.0-internal.5',
       },
     });
   });
