@@ -118,7 +118,7 @@ describe('dedicated completion of a failed empty draft', () => {
       expect(() => parseCompletionRequest(bytes, sha256(bytes))).toThrow();
     expect(x.state.writes).toHaveLength(0);
   });
-  test.each(['r3', 'q'])(
+  test.each(['r3', 'q', 'internal3'])(
     'dedicated completion writes one new claim and fourteen original assets with two genuine producers for %s',
     async (completionParent) => {
       const x = await setup(completionParent);
@@ -151,7 +151,7 @@ describe('dedicated completion of a failed empty draft', () => {
       );
     },
   );
-  test.each(['mixed-source', 'mixed-workflow'])(
+  test.each(['mixed-source', 'mixed-workflow', 'mixed-internal3-workflow'])(
     'refuses reviewed source/workflow cross-pair %s before any SDK download or write',
     async (completionParent) => {
       const x = await setup(completionParent);
@@ -284,7 +284,7 @@ async function fixture() {
   return x;
 }
 const run = (x: any, input = x.input, extra = {}) =>
-  stageCandidate(input, { ...x.env, ...extra }, { transport: x.transport });
+  stageCandidate(input, { ...x.env, ...extra }, { transport: x.transport, delay: async () => {} });
 
 describe('P4 synthetic qualified original staging and durable at-most-once recovery', () => {
   test('composes full P3 gate then uploads exactly fourteen original assets and adopts exact IDs read-only', async () => {
@@ -354,6 +354,20 @@ describe('P4 synthetic qualified original staging and durable at-most-once recov
       expect(x.state.writes.filter((w) => w.method === 'POST')).toHaveLength(15);
     },
   );
+  test('allows a committed draft to appear in a subsequent exact census without replay', async () => {
+    const x = await fixture();
+    x.state.faultAt = 1;
+    x.state.hiddenReleaseReads = 2;
+    const delay = vi.fn(async (_interval: number) => {});
+    await expect(
+      stageCandidate(x.input, x.env, { transport: x.transport, delay }),
+    ).resolves.toHaveProperty('releaseId', '801');
+    expect(delay.mock.calls).toEqual([[250], [500]]);
+    expect(
+      x.state.writes.filter((w: any) => w.method === 'POST' && w.path === '/releases'),
+    ).toHaveLength(1);
+    expect(x.state.writes.filter((w: any) => w.method === 'POST')).toHaveLength(15);
+  });
   test.each(Array.from({ length: 15 }, (_, n) => n + 1))(
     'unknown uncommitted reply at mutation %s remains fenced after restart',
     async (n) => {

@@ -318,7 +318,11 @@ staging entrypoints.
 
 ### Separately Authorized Completion Of The Original Empty Draft
 
-`complete-stage` is a dedicated exception for the independently approved original candidate `v0.2.0-internal.1`, failed A1 run `42006863309` attempt 1, intent `13405158154`, and empty unpublished draft `435034509`. The original failure and all fifteen reserved operations remain permanently consumed. Ordinary `stage` and `recover-stage` still cannot fill a partial draft. Completion requires a new exact request and a separate finite grant; it cannot create a release, re-upload the old intent, delete, overwrite, replace assets, change the candidate, or transfer ownership after failure.
+After the sole create request, staging gives a complete empty release census up to seven bounded read-only follow-ups within the original deadline. A matching draft must still satisfy every descriptor and asset check before uploads. A missing or contradictory result leaves the original intent consumed.
+
+The reviewed source and workflow used by the original `v0.2.0-internal.3` stage are also admitted for the dedicated completion path. Its request must bind failed run `46383084541` attempt 1, raw intent `15360120522`, and exact empty unpublished draft `463095717`, with a fresh completion owner and approval.
+
+`complete-stage` was introduced for independently approved candidate `v0.2.0-internal.1`, failed A1 run `42006863309` attempt 1, intent `13405158154`, and empty unpublished draft `435034509`. For each admitted completion, the original failure and all fifteen reserved operations remain permanently consumed. Completion requires a new exact request and a separate finite grant. One bound owner and a separate intent authorize the fourteen original asset uploads to the existing empty draft.
 
 The same manual-main workflow, `r7-staging` environment, read-only workflow permissions, Node 24 action and staging concurrency group apply. Pass only the canonical `r7-stage-completion-request` through the existing `stage-request` input. Its closed format 1 binds the complete original stage request/hash; original failed run/attempt/control/job/log digest/diagnostic/intent ID and raw digest; original draft/descriptor; new reviewed control commit; environment/protection evidence; original approval identity and a deadline no later than the original. Root independently accepts the exact new request SHA in `R7_STAGE_COMPLETION_REQUEST_SHA256`; the original `R7_STAGE_REQUEST_SHA256` stays unchanged.
 
