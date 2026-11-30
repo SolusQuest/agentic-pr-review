@@ -32,8 +32,8 @@ if (inputs) {
     process.env.APR_R7_RUNNER_ARTIFACTS,
     process.env,
   );
-  assert.equal(input.releaseVersion, 'v0.2.0-internal.3');
   const verified = await verifyFinalizedPair(input);
+  assert.equal(verified.pair.qualification.profile, 'cr1-solus-internal5-cap');
   assert.equal(verified.pair.action.commit, process.env.APR_R7_RUNNER_ACTION);
   exactPair = { input, pairSha256, pair: verified.pair };
 }

@@ -68,18 +68,19 @@ export const QUALIFICATION_SCOPE = Object.freeze({
   contextCompatibility: 1,
   groups: CHECK_GROUPS,
 });
-export const INTERNAL3_QUALIFICATION_SCOPE = Object.freeze({
+export const INTERNAL5_QUALIFICATION_SCOPE = Object.freeze({
   ...QUALIFICATION_SCOPE,
   profile: 'cr1-solus-internal5-cap',
 });
 export function qualificationScopeFor(identity) {
-  if (identity?.releaseVersion !== 'v0.2.0-internal.3') return QUALIFICATION_SCOPE;
+  if (!['v0.2.0-internal.3', 'v0.2.0-internal.4'].includes(identity?.releaseVersion))
+    return QUALIFICATION_SCOPE;
   requireThat(
     identity.sourceCommit === 'ed099eb05e67397dd3364de478ee8dc1e6ee5ad3' &&
       identity.sourceTree === 'c2a1324fa73006ec3741cffc7ffd54b43a194018',
     'qualification_profile_source_drift',
   );
-  return INTERNAL3_QUALIFICATION_SCOPE;
+  return INTERNAL5_QUALIFICATION_SCOPE;
 }
 export function exact(value, names, code = 'finalization_shape_invalid') {
   requireThat(

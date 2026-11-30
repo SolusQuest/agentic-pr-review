@@ -23,7 +23,7 @@ import {
   parseExpectedChecks,
   qualificationScopeFor,
   CHECK_MANIFEST_PATH,
-  INTERNAL3_QUALIFICATION_SCOPE,
+  INTERNAL5_QUALIFICATION_SCOPE,
 } from '../../scripts/release/finalized-pair.format.mjs';
 import {
   qualificationEvidence,
@@ -236,7 +236,12 @@ describe('exact-pair qualifier producer (synthetic service identities only)', ()
   });
   test('canonical manifest enumerates every concrete case and all P3 groups', () => {
     const scope = qualificationScopeFor(internal3Identity);
-    expect(scope).toBe(INTERNAL3_QUALIFICATION_SCOPE);
+    expect(scope).toBe(INTERNAL5_QUALIFICATION_SCOPE);
+    const internal4Identity = { ...internal3Identity, releaseVersion: 'v0.2.0-internal.4' };
+    expect(qualificationScopeFor(internal4Identity)).toBe(scope);
+    expect(() =>
+      qualificationScopeFor({ ...internal4Identity, sourceTree: 'f'.repeat(40) }),
+    ).toThrow('qualification_profile_source_drift');
     const bytes = readFileSync(CHECK_MANIFEST_PATH);
     expect(bytes).toEqual(Buffer.from(canonicalJson(qualificationManifestFor(scope))));
     const manifest = parseExpectedChecks(bytes, scope);
@@ -640,7 +645,7 @@ describe('bounded provider scripts and pair-only case timing', () => {
     const provider = createProviderFixture(
       createGitHubFixture('workflow'),
       undefined,
-      originalPairCapacity(INTERNAL3_QUALIFICATION_SCOPE.profile),
+      originalPairCapacity(INTERNAL5_QUALIFICATION_SCOPE.profile),
     );
     provider.configure(mode, null);
     expect((await send(provider, body())).choices[0].message.tool_calls).toHaveLength(count);
@@ -733,7 +738,7 @@ describe('bounded provider scripts and pair-only case timing', () => {
         vectors['managed-tool-capacity'] = [5, 0];
         vectors['managed-call-capacity'] = [32, 0];
         await expect(
-          result(originalPairCapacity(INTERNAL3_QUALIFICATION_SCOPE.profile)),
+          result(originalPairCapacity(INTERNAL5_QUALIFICATION_SCOPE.profile)),
         ).resolves.toBeUndefined();
         expect(derived).toEqual(Object.keys(vectors));
       }

@@ -19,6 +19,7 @@ import {
 } from './candidate.mjs';
 import {
   CHECK_MANIFEST_PATH,
+  INTERNAL5_QUALIFICATION_SCOPE,
   PAIR_LIMITS,
   parseFinalizedPair,
   parseFinalizationRequest,
@@ -152,7 +153,7 @@ export async function admitQualificationRequest(repo, output, env) {
   if (env.GITHUB_OUTPUT)
     await appendFile(
       env.GITHUB_OUTPUT,
-      `payload_id=${c.request.payloadId}\nmetadata_id=${c.request.metadataId}\nprovenance_id=${c.request.provenanceId}\nproducer_run_id=${c.pair.producer.runId}\nexact_runner=${c.pair.payload.identity.releaseVersion === 'v0.2.0-internal.3'}\n`,
+      `payload_id=${c.request.payloadId}\nmetadata_id=${c.request.metadataId}\nprovenance_id=${c.request.provenanceId}\nproducer_run_id=${c.pair.producer.runId}\nexact_runner=${qualificationScopeFor(c.pair.payload.identity) === INTERNAL5_QUALIFICATION_SCOPE}\n`,
     );
   return { admitted: true, qualified: false };
 }
@@ -197,7 +198,7 @@ export async function qualifyPair(repo, inputDirectory, artifacts, output, env) 
     ],
   ]);
   const runner =
-    c.pair.payload.identity.releaseVersion === 'v0.2.0-internal.3'
+    qualificationScopeFor(c.pair.payload.identity) === INTERNAL5_QUALIFICATION_SCOPE
       ? await exactRunnerEvidence(
           join(inputDirectory, 'runner-proof.json'),
           c.pair,
