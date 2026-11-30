@@ -7,6 +7,7 @@ import { finalizeCandidate } from '../../scripts/release/finalize-candidate.mjs'
 import {
   parsePlan,
   preparationSummary,
+  validateInvocation,
   canonicalJson,
   sha256,
 } from '../../scripts/r7-adoption/protocol.mjs';
@@ -171,6 +172,29 @@ function observation(scenario = 'bootstrap') {
 }
 const report = (observations: any[], p = parse()) =>
   projectEvidence(bytes({ kind: 'r7-adoption-observations', mode: 'synthetic', observations }), p);
+
+test('internal.5 preserves the exact installed tool capacities and a reduced review budget', () => {
+  const profile = 'cr1-solus-internal5-cap';
+  const v = {
+    ...plan.invocation,
+    profile,
+    maxToolInvocations: 64,
+    maxToolsPerBatch: 16,
+    maxTotalInputTokens: 131072,
+  };
+  expect(validateInvocation(v, profile)).toMatchObject({ calls: 32, tools: 64, batch: 16 });
+  for (const change of [
+    { maxToolInvocations: 6 },
+    { maxToolsPerBatch: 3 },
+    { maxTotalInputTokens: 65536 },
+    { maxProviderAttempts: 7 },
+    { timeoutSeconds: 1801 },
+    { maxOutputTokens: 32769 },
+  ])
+    expect(() => validateInvocation({ ...v, ...change }, profile)).toThrow();
+  expect(() => validateInvocation(v, plan.invocation.profile)).toThrow('adoption_profile_invalid');
+  expect(() => parse({ ...plan, invocation: v })).toThrow('adoption_profile_invalid');
+});
 
 describe('bounded adoption preparation, synthetic identities only', () => {
   test('complete original P3 content interface remains non-operational and does not mutate originals', () => {
