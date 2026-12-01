@@ -368,6 +368,30 @@ describe('P4 synthetic qualified original staging and durable at-most-once recov
     ).toHaveLength(1);
     expect(x.state.writes.filter((w: any) => w.method === 'POST')).toHaveLength(15);
   });
+  test('waits for the one acknowledged intent to appear before starting the release writes', async () => {
+    const x = await fixture();
+    const delay = vi.fn(async (_interval: number) => {
+      expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT']);
+    });
+    x.state.hiddenIntentReads = 2;
+    await expect(
+      stageCandidate(x.input, { ...x.env }, { transport: x.transport, delay }),
+    ).resolves.toHaveProperty('releaseId', '801');
+    expect(delay.mock.calls).toEqual([[250], [500]]);
+    expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT', ...Array(15).fill('POST')]);
+  });
+  test('an acknowledged intent still absent at the readback limit fences all release writes', async () => {
+    const x = await fixture();
+    const delay = vi.fn(async (_interval: number) => {});
+    x.state.hiddenIntentReads = 8;
+    await expect(
+      stageCandidate(x.input, { ...x.env }, { transport: x.transport, delay }),
+    ).rejects.toThrow('stage_intent_write_unknown');
+    expect(delay.mock.calls).toEqual([[250], [500], [1000], [2000], [4000], [8000], [12000]]);
+    expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT']);
+    await expect(run(x, x.again())).rejects.toThrow('stage_recovery_incomplete');
+    expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT']);
+  });
   test.each(Array.from({ length: 15 }, (_, n) => n + 1))(
     'unknown uncommitted reply at mutation %s remains fenced after restart',
     async (n) => {

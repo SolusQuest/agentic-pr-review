@@ -1301,6 +1301,8 @@ export async function stageCandidate(input, env = process.env, adapters = {}, pr
       join(env.RUNNER_TEMP, name + '.claim'),
       Buffer.from(canonicalJson(expectedIntent)),
     );
+    const pause = adapters.delay ?? delay;
+    const readbackIntervals = [250, 500, 1000, 2000, 4000, 8000, 12000];
     fresh(until);
     const bytes = Buffer.from(canonicalJson(expectedIntent));
     requireThat(bytes.length <= STAGE_LIMITS.intent, 'stage_intent_limit');
@@ -1317,6 +1319,14 @@ export async function stageCandidate(input, env = process.env, adapters = {}, pr
     }
     checkpoint(progress, 'intent_reconcile');
     fence = await intentMetadata(http, name, r, expectedIntent, transport, until);
+    // Retry only a complete empty census after a positive upload acknowledgement.
+    for (const interval of readbackIntervals) {
+      if (fence || !uploadedId) break;
+      fresh(until - interval);
+      await pause(interval);
+      fresh(until);
+      fence = await intentMetadata(http, name, r, expectedIntent, transport, until);
+    }
     requireThat(
       uploadedId &&
         fence?.artifactId === uploadedId &&
@@ -1347,8 +1357,7 @@ export async function stageCandidate(input, env = process.env, adapters = {}, pr
     }
     checkpoint(progress, 'release_readback');
     state = await releaseState(http, descriptor);
-    const pause = adapters.delay ?? delay;
-    for (const interval of [250, 500, 1000, 2000, 4000, 8000, 12000]) {
+    for (const interval of readbackIntervals) {
       // An exact empty census may precede visibility of the single create.
       if (state || Date.now() + interval >= until) break;
       await pause(interval);

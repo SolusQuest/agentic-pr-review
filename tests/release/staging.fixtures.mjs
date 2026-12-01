@@ -120,6 +120,7 @@ export async function stagingFixture(vi, options = {}) {
     fault: 'lost',
     visibility: true,
     hiddenReleaseReads: 0,
+    hiddenIntentReads: 0,
     postReadHook: null,
     fenceUploadFail: false,
     consumer: null,
@@ -200,6 +201,10 @@ export async function stagingFixture(vi, options = {}) {
       return json({ total_count: 1, jobs: [state.completionJob] });
     if (path === '/actions/artifacts' && u.searchParams.has('name')) {
       const artifacts = state.intents.filter((a) => a.name === u.searchParams.get('name'));
+      if (artifacts.length && state.hiddenIntentReads > 0) {
+        state.hiddenIntentReads--;
+        return json({ total_count: 0, artifacts: [] });
+      }
       return json({ total_count: artifacts.length, artifacts });
     }
     if (path.startsWith('/releases')) {
