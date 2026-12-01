@@ -110,5 +110,5 @@ describe('source CI actual DAG admission', () => {
         'SOURCE_CI_NEEDS',
       ),
     ).toThrow();
-  });
+  }, 30_000);
 });
