@@ -1870,7 +1870,9 @@ public sealed class RetainedStateTransactionEndToEndTests
     [Fact]
     public async Task SuccessfulTwoRunCleanupProtectsSelectedPredecessor()
     {
-        var fixture = await CreateCurrentContinuationFixtureAsync(extraRetentionSeconds: 0);
+        var fixture = await CreateFixtureAsync(
+            extraRetentionSeconds: 0,
+            route: ActionHostAuthorizationRoute.WorkflowDispatch);
         using var currentSupport32 = fixture.Support;
         var first = await AcceptGenerationAsync(fixture, commentId: 1810);
         Assert.Equal(0, first.Generation);

@@ -868,7 +868,7 @@ function applyEmptyTerminalCleanupFixtureSuccessor(repository, record) {
   const path =
     'runtime/tests/AgenticPrReview.Runtime.Tests/Host/State/Transactions/RetainedStateTransactionEndToEndTests.cs';
   const previous = 'afa004c153c8b248c7016025d94594d2044fe7de321a57cc37581523ab6caa43';
-  const current = '221ce1919feca9faa8aa6d6c761e4b4d96583fabe1a77abfafd403471e455d37';
+  const current = 'c379035226d1e3084709115f02a16d2a5ae945bf8574d3202fea70e7e6cbf0b1';
   const bytes = pinned(repository, path, current);
   const edits = [
     {
@@ -885,9 +885,9 @@ function applyEmptyTerminalCleanupFixtureSuccessor(repository, record) {
       method: 'SuccessfulTwoRunCleanupProtectsSelectedPredecessor',
       start: 82528,
       oldLength: 4897,
-      length: 5635,
+      length: 5695,
       oldBody: '948ee29df653d5ba4d68e5375060a6954205d15bdc6a76c9760496c81a579782',
-      body: '23119040f5995f1dab55e1aad44ee32deb75ffc47c3fb3b7987ab7feaabb437f',
+      body: 'ac4e49ad430b59b6c4dacbb52ce0c50fb95acd9857bd410fadda883728f3c220',
       reason:
         'Bootstrap cleanup with no targets now performs zero writes under a deletion fault and the distinct next head still consumes the accepted predecessor.',
     },
