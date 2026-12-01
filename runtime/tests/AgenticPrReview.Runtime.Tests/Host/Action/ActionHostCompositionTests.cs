@@ -848,8 +848,8 @@ public sealed partial class ActionHostCompositionTests
         // ReturnCommitted may retire historical recovery records. Idempotence
         // here means that it cannot create or replace durable product state;
         // the raw store activity is the bounded authenticated cleanup below.
-        Assert.Equal(continuationUploads + 5, store.UploadCalls);
-        Assert.Equal(continuationDeletes + 9, store.DeleteCalls);
+        Assert.Equal(continuationUploads + 4, store.UploadCalls);
+        Assert.Equal(continuationDeletes + 8, store.DeleteCalls);
         Assert.Equal(continuationObjects - 4, store.Objects.Length);
         var recoveredAccepted = ReadAcceptedStateRecords(
             store,

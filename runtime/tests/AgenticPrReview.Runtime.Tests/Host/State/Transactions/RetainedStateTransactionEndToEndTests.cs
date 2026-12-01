@@ -1830,7 +1830,7 @@ public sealed class RetainedStateTransactionEndToEndTests
             fixture.Context, first.Acceptance, CancellationToken.None);
         using var authorization = Assert.IsType<RetainedStateCleanupAuthorization>(plan.Value);
         Assert.Empty(authorization.Targets);
-        var legacyRecord = await SeedEmptyTerminalCleanupAsync(fixture, authorization);
+        var formerRecord = await SeedEmptyTerminalCleanupAsync(fixture, authorization);
         var retryPlan = await RestrictedStateService.PlanRetainedStateCleanupAsync(
             fixture.Context, first.Acceptance, CancellationToken.None);
         using var retryAuthorization = Assert.IsType<RetainedStateCleanupAuthorization>(retryPlan.Value);
@@ -1845,7 +1845,7 @@ public sealed class RetainedStateTransactionEndToEndTests
             CancellationToken.None);
         Assert.False(interrupted.Completed);
         Assert.Equal(initialDeletes + 1, fixture.Store.DeleteCalls);
-        Assert.Contains(legacyRecord, fixture.Store.Objects);
+        Assert.Contains(formerRecord, fixture.Store.Objects);
         fixture.Context.Dispose();
 
         var restored = await RestoreFixtureAsync(fixture);
@@ -1864,7 +1864,7 @@ public sealed class RetainedStateTransactionEndToEndTests
         await ExecuteCleanupAsync(restored, accepted);
         Assert.Equal(uploads, fixture.Store.UploadCalls);
         Assert.Equal(deletes + 1, fixture.Store.DeleteCalls);
-        Assert.DoesNotContain(legacyRecord, fixture.Store.Objects);
+        Assert.DoesNotContain(formerRecord, fixture.Store.Objects);
     }
 
     [Fact]
