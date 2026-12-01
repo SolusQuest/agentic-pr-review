@@ -24,6 +24,7 @@ import {
   qualificationScopeFor,
   CHECK_MANIFEST_PATH,
   INTERNAL5_QUALIFICATION_SCOPE,
+  INTERNAL7_QUALIFICATION_SCOPE,
 } from '../../scripts/release/finalized-pair.format.mjs';
 import {
   qualificationEvidence,
@@ -309,9 +310,24 @@ describe('exact-pair qualifier producer (synthetic service identities only)', ()
     expect(() =>
       qualificationScopeFor({ ...internal4Identity, sourceTree: 'f'.repeat(40) }),
     ).toThrow('qualification_profile_source_drift');
+    const internal7Identity = {
+      releaseVersion: 'v0.2.0-internal.7',
+      sourceCommit: 'e8360e6297b354511cb7546ae40239837b9efe47',
+      sourceTree: '37b8a09f17076799ceb1e6a550e57833921630ba',
+    };
+    const currentScope = qualificationScopeFor(internal7Identity);
+    expect(currentScope).toBe(INTERNAL7_QUALIFICATION_SCOPE);
+    for (const drift of [
+      { sourceCommit: internal3Identity.sourceCommit },
+      { sourceTree: internal3Identity.sourceTree },
+    ])
+      expect(() => qualificationScopeFor({ ...internal7Identity, ...drift })).toThrow(
+        'qualification_profile_source_drift',
+      );
     const bytes = readFileSync(CHECK_MANIFEST_PATH);
-    expect(bytes).toEqual(Buffer.from(canonicalJson(qualificationManifestFor(scope))));
-    const manifest = parseExpectedChecks(bytes, scope);
+    expect(bytes).toEqual(Buffer.from(canonicalJson(qualificationManifestFor(currentScope))));
+    expect(() => parseExpectedChecks(bytes, scope)).toThrow('qualification_checks_invalid');
+    const manifest = parseExpectedChecks(bytes, currentScope);
     expect(originalCases).toHaveLength(50);
     expect(manifest.checks).toHaveLength(60);
     for (const variant of ['automatic', 'manual'])
