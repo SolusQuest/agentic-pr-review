@@ -454,10 +454,20 @@ fixed guard code when available. A failed readback can report the earlier write
 response category. Credentials, exception text, and response bodies stay out
 of these diagnostics.
 
+Before claiming intent, the unauthenticated client reads the repository and
+the release census. The last GitHub REST rate-limit response must show enough
+remaining requests for the normal independent public proof and its bounded
+restarts. A denied read or insufficient capacity stops before intent upload.
+The observed allowance is shared and can change after preflight.
+
 Public release readback can have a short visibility delay after exact
 authenticated publication. The public verification phase permits up to five
 shared read retries in the first minute and within the original deadline.
 Transient anonymous fetch failures and an absent release can be read again.
+For an identified rate limit, a retry must also honor the server's wait
+or reset time. If no usable delay is available, the minute-long minimum
+wait does not fit. Ordinary access denial stops and reports a fixed
+HTTP status bucket without the response content.
 Identity, inventory, byte, provenance, runtime, and signature mismatches stop
 the operation. The observer reports the failed public verification substage.
 

@@ -94,6 +94,7 @@ export async function promotionFixture(vi, options = {}) {
     failOperation: null,
     failKind: 'lost',
     publicFault: null,
+    publicReadsRemaining: '59',
     runtimeFault: null,
     hook: null,
     intentUploadFail: false,
@@ -183,6 +184,13 @@ else process.stdout.write(fs.readFileSync(${JSON.stringify(join(x.f.root, 'gh-re
       const publicRead = auth === undefined;
       if (!publicRead && auth !== 'Bearer PUBLISH_SECRET_CANARY')
         throw new Error('wrong_draft_visibility');
+      if (publicRead && state.releases[0].draft && path === '/releases') {
+        const headers =
+          state.publicReadsRemaining === null
+            ? undefined
+            : { 'x-ratelimit-remaining': state.publicReadsRemaining };
+        return Response.json([], { headers });
+      }
       if (publicRead && (state.releases[0].draft || state.publicFault === 'unavailable'))
         return json({}, 404);
       const release = { ...state.releases[0] };
