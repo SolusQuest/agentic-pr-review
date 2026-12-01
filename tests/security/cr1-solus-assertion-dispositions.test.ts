@@ -61,6 +61,36 @@ function withClosure(action: (root: string) => void) {
 }
 
 describe('S5 history and current R7 assertion ownership', () => {
+  test('retains historical cleanup expectations and binds the no-write bootstrap successor', () => {
+    const relative =
+      'runtime/tests/AgenticPrReview.Runtime.Tests/Host/State/Transactions/RetainedStateTransactionEndToEndTests.cs';
+    const changedMethods = [
+      'InterruptedEmptyTerminalCleanupDoesNotBecomeP5Conflict',
+      'SuccessfulTwoRunCleanupProtectsSelectedPredecessor',
+    ];
+    withClosure((root) => {
+      const actual = verifyR7AssertionSuccessor(root).record;
+      for (const method of changedMethods) {
+        const original = r7.original_methods.find((row) => row.current === relative + ':' + method);
+        const bound = actual.original_methods.find(
+          (row) => row.current === relative + ':' + method,
+        );
+        expect(bound.original).toEqual(original.original);
+        expect(bound.disposition.kind).toBe('current-owner-revised');
+      }
+      const twoRun = actual.original_methods.find(
+        (row) => row.current === relative + ':SuccessfulTwoRunCleanupProtectsSelectedPredecessor',
+      );
+      expect(twoRun.assertion_dispositions).toContainEqual({
+        original_expression: 'Assert.Equal(bootstrapUploads + 1, fixture.Store.UploadCalls)',
+        current_expression: 'Assert.Equal(bootstrapUploads, bootstrapUploadsAfterCleanup)',
+        disposition: 'expression-revised-in-current-domain',
+      });
+      fs.appendFileSync(path.join(root, relative), '\n');
+      expect(() => verifyS5AssertionSuccessor(root)).toThrow('source identity');
+    });
+  });
+
   test.each([
     [
       'runtime/src/AgenticPrReview.Runtime/Host/Action/ActionHostCoordinator.cs',
