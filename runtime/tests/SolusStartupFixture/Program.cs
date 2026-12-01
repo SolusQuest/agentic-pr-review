@@ -21,17 +21,19 @@ try
         options.SettlementGrace == TimeSpan.FromSeconds(1));
     var negatives = 0;
     Rejected(() => SolusRuntimeConstruction.Create(config, "unknown"));
-    Rejected(() => SolusRuntimeConstruction.Create(config, Cr1DevelopmentProfile.Id, 64));
+    Rejected(() => SolusRuntimeConstruction.Create(config, Cr1DevelopmentProfile.Id,
+        Cr1DevelopmentProfile.LogicalCalls + 1));
     Rejected(() => SolusRuntimeConstruction.Create(Configuration(provider, null), Cr1DevelopmentProfile.Id));
     var unsupported = new NoDispatchProvider(false);
     Rejected(() => SolusRuntimeConstruction.Create(Configuration(unsupported, hooks), Cr1DevelopmentProfile.Id));
     Rejected(() => SolusRuntimeConstruction.Create(config, Cr1DevelopmentProfile.Id,
-        options: new RuntimeOptions(maximumAttempts: 65, requireContinuation: true)));
+        options: Retention(attempts: options.MaximumAttempts - 1)));
     Rejected(() => SolusRuntimeConstruction.Create(config, Cr1DevelopmentProfile.Id,
-        options: new RuntimeOptions(maximumRecords: 65, requireContinuation: true)));
+        options: Retention(records: options.MaximumRecords + 1)));
     Rejected(() => SolusRuntimeConstruction.Create(config, Cr1DevelopmentProfile.Id,
-        options: new RuntimeOptions(maximumRetainedBytes: 196_609, requireContinuation: true)));
-    Rejected(() => SolusRuntimeConstruction.Create(Configuration(provider, hooks, 163_841), Cr1DevelopmentProfile.Id));
+        options: Retention(bytes: options.MaximumRetainedBytes + 1)));
+    Rejected(() => SolusRuntimeConstruction.Create(
+        Configuration(provider, hooks, Cr1DevelopmentProfile.RequestPayloadBytes + 1), Cr1DevelopmentProfile.Id));
     Check(provider.Dispatches == 0 && unsupported.Dispatches == 0 && hooks.Entries == 0 && negatives == 8);
     Check(typeof(SolusAgent.Api.Execution.IAgent).Assembly.GetName().Name == "SolusAgent.Api");
     Check(typeof(SolusAgent.Tools.Api.ToolSchema).Assembly.GetName().Name == "SolusAgent.Tools.Api");
@@ -47,6 +49,13 @@ try
         catch (ArgumentException) { negatives++; return; }
         throw new InvalidOperationException();
     }
+
+    RuntimeOptions Retention(int? attempts = null, int? records = null, int? bytes = null) => new(
+        maximumAttempts: attempts ?? options.MaximumAttempts,
+        maximumRecords: records ?? options.MaximumRecords,
+        maximumRetainedBytes: bytes ?? options.MaximumRetainedBytes,
+        settlementGrace: options.SettlementGrace,
+        requireContinuation: options.RequireContinuation);
 }
 catch
 {
@@ -66,7 +75,8 @@ static RuntimeConfiguration Configuration(NoDispatchProvider provider, NoDispatc
             maximumToolCalls: Cr1DevelopmentProfile.ToolCallsPerBatch,
             maximumRequestBytes: requestBytes,
             maximumResponseBytes: Cr1DevelopmentProfile.ResponsePayloadBytes,
-            maximumContinuationBytes: Cr1DevelopmentProfile.ContinuationBytes));
+            maximumContinuationBytes: Cr1DevelopmentProfile.ContinuationBytes,
+            maximumTextBytes: Cr1DevelopmentProfile.TextPayloadBytes));
 
 sealed class NoDispatchProvider(bool continuation = true) : IModelProvider
 {
