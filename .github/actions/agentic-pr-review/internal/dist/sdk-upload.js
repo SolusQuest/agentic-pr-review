@@ -97787,4 +97787,4 @@ async function runSdkUploadChild(buildDiscriminator) {
 
 // scripts/sdk-entrypoint.generated.ts
 void runSdkUploadChild("r7-d0");
-// SDK source inventory sha256: d974f4cf790bb5d7574deea53f449e43ab26fab166c273b553a884f061529833
+// SDK source inventory sha256: 540195ced8fd87acb71b1617c6ec38f986459fc369f133cc9f4599fc0a7c474d
