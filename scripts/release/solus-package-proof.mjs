@@ -353,17 +353,17 @@ async function collect(output, verify) {
   );
 }
 export const registryReadback = Object.freeze({
-  version: '0.1.0-internal.5',
-  source: 'd059cfb91d63f302894fbfa7f98a500d19bd81e0',
-  tree: '69deff34a8b84c67b29682ee31ccdb86d643ee9b',
+  version: '0.1.0-internal.6',
+  source: 'c0368d20ae7332c26a71740250383343cc38df46',
+  tree: '7c271dcf7d13a1e02f60afc6bd660e4a6ebcd35d',
   repository: 'SolusQuest/solus-agent',
   feed: 'https://nuget.pkg.github.com/SolusQuest/index.json',
   ids: Object.freeze({
-    'SolusAgent.Api': 1523190358,
-    'SolusAgent.Tools.Api': 1523190395,
-    'SolusAgent.Runtime.Api': 1523190444,
-    'SolusAgent.Runtime': 1523190493,
-    'SolusAgent.Providers.DeepSeek': 1523190537,
+    'SolusAgent.Api': 1669011059,
+    'SolusAgent.Tools.Api': 1669011107,
+    'SolusAgent.Runtime.Api': 1669011161,
+    'SolusAgent.Runtime': 1669011231,
+    'SolusAgent.Providers.DeepSeek': 1669011283,
   }),
 });
 

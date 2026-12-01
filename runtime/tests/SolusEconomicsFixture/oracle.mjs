@@ -206,11 +206,11 @@ export function verifyReport(report, selection, mode, seed = null) {
   if (accepted) {
     assert.ok(report.domain);
     assert.equal(report.capture, 'Delivered');
-    assert.equal(report.domain.package_version, '0.1.0-internal.5');
+    assert.equal(report.domain.package_version, '0.1.0-internal.6');
     assert.equal(report.domain.profile, 'cr1-solus-internal4-dev');
     assert.equal(
       report.domain.closure_sha256,
-      '1935314e552ba89e72c3dcd604fd49240865ccb6ba44af0b4cbcdfda8aa70ffc',
+      '3fd02365022083672f8ba4102cb5efd01f0719526349d244b6148a4d398cb93a',
     );
     assert.equal(report.domain.implementation_id, '3f520f02-3b59-431e-8acf-a62544f28760');
     assert.equal(report.domain.format_version, 2);

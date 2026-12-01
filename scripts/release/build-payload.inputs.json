@@ -46,41 +46,41 @@
       "solusagent.runtime.api",
       "solusagent.tools.api"
     ],
-    "solusVersion": "0.1.0-internal.5",
+    "solusVersion": "0.1.0-internal.6",
     "additionalDependencies": [
       {
         "id": "solusagent.api",
-        "version": "0.1.0-internal.5",
-        "sha256": "4522ea955ee5537c1050710fa3fe6ebb571fd4ed86a52f1a2488bfd2198f6cc5",
-        "contentHash": "K6QLkpHdlGKaO85xXL+PWaT+qjbpf7IrgXrKX2PmIFHOa88RnhF1ZCWdQ1w6Y1iRm6LzhJ5ir8JxTat9/YpReQ==",
+        "version": "0.1.0-internal.6",
+        "sha256": "fd0c9213bb3219ec0b3b78bc306c0905b7383cd24dcd797524af26cb4b87b690",
+        "contentHash": "92DTA4vCkG5uh/Hsqfd7z6LxzvYcJRy9Q0j4Ru1WDeM5NU6Hm2CeKwGKped6l9RigCxuGCsjENxZ4yGVTdlOtA==",
         "role": "managed"
       },
       {
         "id": "solusagent.providers.deepseek",
-        "version": "0.1.0-internal.5",
-        "sha256": "d023126ed25e5a40b03e1bd8a4b0f82f0671c3ad8c9b7d6cbd724cf6b05a6cca",
-        "contentHash": "cwJy1bv2AKTZckJgLjCfe1GxS06SMNpAah8iOKY41CwTm3NJ0/xJJHMt3FY235Y7SrptO9uFPub5j3JjsDDpRQ==",
+        "version": "0.1.0-internal.6",
+        "sha256": "a14c027aae9335c559a8d0baa68858c7671961fdb3066ca31b1a9f58fc4bf249",
+        "contentHash": "/r6E0NZdfTLQCM9rZAGNo6jBotSLWTwLE8JFYXgUXHbDid61XLJPpu/eYB/fjD+WMgm/TBgE7IRu5teuE+foOA==",
         "role": "managed"
       },
       {
         "id": "solusagent.runtime",
-        "version": "0.1.0-internal.5",
-        "sha256": "190bed4fea01b4cdac3b8fd3187e2b2a1da975e66d4cbe4820038c296b1c6a3c",
-        "contentHash": "mpSHaCbjVrTWzmhiIRWMOilQ3KbxcCnKsTjcvDdSuCwP/LZYbP5ppgTOQjIYgSdLtuBM7J/ywzQorD22MUld/g==",
+        "version": "0.1.0-internal.6",
+        "sha256": "345cd190a1cb02898639f3b2444bdf7fd1d4adb5d16bb4c38480c091d97d34ef",
+        "contentHash": "kzynhhs4Uw8Bdx4dHDWuZsidcijsPNmc4Vv15nbRxSJu415IVwOG4gm2J+QBjjDNKT6SyMqygT0V6Wy6Rp2k3Q==",
         "role": "managed"
       },
       {
         "id": "solusagent.runtime.api",
-        "version": "0.1.0-internal.5",
-        "sha256": "1097c128e1f589c37746648911cc1bb52e23774de811ee415e4962a3bd64fe54",
-        "contentHash": "TXATRODXOhInrnQ0C3zvbHehhFSHIg8al4uxVVyn3U7voiPOb9isYw9p8yTsyFcPgIGEQ+RwlGQoDyDzzcpJ7Q==",
+        "version": "0.1.0-internal.6",
+        "sha256": "40880828a1804b228cbb06f99cc9e2f70cb3b0604f45de6a894c6b402264490d",
+        "contentHash": "AHh/tmLPfmwkKBYDOa4b+Qd9MU2Hgz8tOE+BM52Kk4O+4pI40K1NnqZnyTapVHn8Bu5/U9LJ+ocZYgO1+aVkZA==",
         "role": "managed"
       },
       {
         "id": "solusagent.tools.api",
-        "version": "0.1.0-internal.5",
-        "sha256": "125047a93e6721d969aa741eb023a296772936a9c807f13f443e932cceb27ce6",
-        "contentHash": "p7VCd114FKgI1yRthpyMvWH7bd2+J0pyQMD9n1+Y/CIHOHBdHq6gjCqTsEU6ZHowynLNdD+7QtVZKAqQNFsoNA==",
+        "version": "0.1.0-internal.6",
+        "sha256": "e92983869fb1df4e4c7e84e65ee0eee6dabd72bdffb7be38f7f8e8d40fb9989c",
+        "contentHash": "fhiIJMmZt6wOzZUQoIL14y6WoK9mMlFjiDNr4SoXoPC9NVO66AtadYXbK2a7KhA1RHqma4wYLOFnzcmTiuHHjw==",
         "role": "managed"
       }
     ]

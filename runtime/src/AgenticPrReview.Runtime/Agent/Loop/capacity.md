@@ -26,7 +26,7 @@ The evaluator's independent eight-send child allocation remains eight. A ninth l
 
 ## V3 managed review admission
 
-The managed Host compositions use exact SolusAgent `0.1.0-internal.5`, context format `2/1` and the `cr1-solus-internal5-cap` runtime identity. The earlier `cr1-solus-internal4-dev`, `cr1-solus-internal5-32m`, `cr1-solus-internal5-r1f` and `cr1-solus-internal5-r8k` identities and their source-bound receipts remain historical. The new identity requires fresh installed-package and downstream qualification. The Current/native limits above remain historical fixture behavior and do not select ordinary production execution. The `.4` package has larger construction ceilings; those ceilings are not admitted APR configurations.
+The managed Host compositions use exact SolusAgent `0.1.0-internal.6`, context format `2/1` and the `cr1-solus-internal5-cap` runtime identity. The earlier `cr1-solus-internal4-dev`, `cr1-solus-internal5-32m`, `cr1-solus-internal5-r1f` and `cr1-solus-internal5-r8k` identities and their source-bound receipts remain historical. The new identity requires fresh installed-package and downstream qualification. The Current/native limits above remain historical fixture behavior and do not select ordinary production execution. The `.4` package has larger construction ceilings; those ceilings are not admitted APR configurations.
 
 | Dimension                                                       |                       Managed default |                                         Managed maximum or independent bound |
 | --------------------------------------------------------------- | ------------------------------------: | ---------------------------------------------------------------------------: |
