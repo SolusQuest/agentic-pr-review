@@ -191,7 +191,7 @@ internal sealed class SolusReviewBridge : IDisposable
             outputTokenThreshold: admittedCapacity?.Tokens.OutputTokens ?? Cr1DevelopmentProfile.OutputTokenThreshold,
             maximumToolInvocations: Cr1DevelopmentProfile.ToolInvocations,
             maximumToolCallAdmissions: admitToolCalls ? Cr1DevelopmentProfile.ToolInvocations : null,
-            accountingPolicy: new(new(Cr1DevelopmentProfile.InputTokenReservation, Cr1DevelopmentProfile.OutputTokenReservation),
+            accountingPolicy: new(new(Cr1DevelopmentProfile.InputTokenReservation, Facts.ProviderOutputTokens),
                 admittedCapacity?.InputAllowance ?? Cr1DevelopmentProfile.InputTokenAllowance,
                 admittedCapacity?.Tokens.OutputTokens ?? Cr1DevelopmentProfile.OutputTokenAllowance, UnknownUsagePolicy.Stop),
             retryPolicy: new(Cr1DevelopmentProfile.AttemptsPerLogicalCall)));

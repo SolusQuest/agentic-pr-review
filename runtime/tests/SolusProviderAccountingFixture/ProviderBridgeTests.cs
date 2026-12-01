@@ -35,7 +35,7 @@ static class ProviderBridgeTests
         using var handler = new ControlledHandler((_, _) => Task.FromResult(F.Http(F.Response(F.Usage()))));
         var providerTimeout = TimeSpan.FromSeconds(Cr1DevelopmentProfile.ProviderTimeoutSeconds);
         using var provider = F.Provider(handler, requestCap: Cr1DevelopmentProfile.WireRequestBytes,
-            responseCap: Cr1DevelopmentProfile.WireResponseBytes, timeout: providerTimeout);
+            responseCap: Cr1DevelopmentProfile.WireResponseBytes, timeout: providerTimeout, replayFrameBytes: 65536);
         var execution = Guid.NewGuid();
         var firstRequest = F.Request(execution, bounds: SolusReviewBridge.Bounds());
         var first = await provider.ExchangeAsync(firstRequest);
@@ -64,7 +64,7 @@ static class ProviderBridgeTests
         F.Check(!provider.AdmitContext(binding, new(state.Scope, state.Origin, state.FormatVersion, bytes)), "changed_witness");
         using var freshHandler = new ControlledHandler((_, _) => throw new ProofFailure("unexpected_import_send"));
         using var fresh = F.Provider(freshHandler, requestCap: Cr1DevelopmentProfile.WireRequestBytes,
-            responseCap: Cr1DevelopmentProfile.WireResponseBytes, credential: "replacement-synthetic-key", timeout: providerTimeout);
+            responseCap: Cr1DevelopmentProfile.WireResponseBytes, credential: "replacement-synthetic-key", timeout: providerTimeout, replayFrameBytes: 65536);
         F.Check(fresh.AdmitContext(binding, state) && freshHandler.Sends == 0, "fresh_credential_not_state");
         using var forwardingHandler = new ControlledHandler((_, _) => throw new ProofFailure("unexpected_forwarding_import_send"));
         using var forwarding = new SolusDeepSeekAdapter(AgenticPrReview.Runtime.Execution.DeepSeek.DeepSeekCredential.Create(F.Credential),
@@ -119,7 +119,7 @@ static class ProviderBridgeTests
         {
             var limit = Cr1DevelopmentProfile.ContinuationBytes;
             using var handler = new ControlledHandler((_, _) => Task.FromResult(F.Http(F.Response(F.Usage(), reasoning: new('r', exact ? limit - 1 : limit)))));
-            using var provider = F.Provider(handler);
+            using var provider = F.Provider(handler, replayFrameBytes: limit);
             var result = await provider.ExchangeAsync(F.Request(Guid.NewGuid(), bounds: SolusReviewBridge.Bounds()));
             F.Check(exact ? result.Response?.Continuation?.ByteCount == limit : result.Error == ProviderError.LimitExceeded, "continuation_byte_boundary");
         }

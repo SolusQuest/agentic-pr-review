@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 
-export const SOLUS_VERSION = '0.1.0-internal.6';
+export const SOLUS_VERSION = '0.1.0-internal.7';
 // Publisher/tag provenance anchor; archive hashes are measured independently.
-export const SOLUS_RELEASE_SOURCE = 'c0368d20ae7332c26a71740250383343cc38df46';
+export const SOLUS_RELEASE_SOURCE = '616d63d6ed750405dedf7956cedf07fba9c39da9';
 export const SOLUS_FEED = 'https://nuget.pkg.github.com/SolusQuest/index.json';
 export const PUBLIC_FEED = 'https://api.nuget.org/v3/index.json';
 export const SOLUS_IDS = Object.freeze([

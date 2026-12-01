@@ -58,12 +58,36 @@ static class RuntimeBudgetTests
                 result.Accounting.InputTokens == 10 && result.Accounting.OutputTokens == 7 &&
                 result.Accounting.UsageCompleteness == AccountingCompleteness.Partial, "independent_detail_subtotals");
         }
+        await WiderCompletionAndReplay();
         await ProfileInputAndAdmission();
         await TrustedLowerInputBudget();
         await HostClosureCauses();
         await ToolsAndHeadroom();
         await CancellationAndDeadline();
         await ProductionRetryAndRefusal();
+    }
+
+    private static async Task WiderCompletionAndReplay()
+    {
+        // All data and responses are local. Exercise the actual adapter and
+        // accounting through tools and a Final longer than the former cap.
+        var reasoning = new string('é', 32767) + "a";
+        var replies = 0;
+        using var handler = new ControlledHandler((_, _) => Task.FromResult(F.Http(++replies == 1
+            ? F.Response(F.Usage(output: 4096), reasoning: reasoning, tools: true)
+            : F.Response(F.Usage(output: 3072)))));
+        using var bridge = F.Bridge(handler);
+        var capability = new PauseCapability(_ => Task.CompletedTask);
+        var result = await F.Run(bridge, tools: [new(new PauseTool(), capability)]);
+        F.Check(result.EligibleForProductValidation && handler.Sends == 2 && capability.Entries == 1,
+            "wide_completion_with_exact_replay");
+        F.Check(result.Accounting?.OutputTokens == 7168 &&
+            result.CurrentUsage!.Accounting!.Attempts.All(attempt => attempt.Reservation.OutputTokens == 8192),
+            "wide_completion_reserved_and_measured");
+        using var next = System.Text.Json.JsonDocument.Parse(handler.Bodies[1]);
+        var messages = next.RootElement.GetProperty("messages").EnumerateArray();
+        F.Check(messages.Single(message => message.GetProperty("role").GetString() == "assistant")
+            .GetProperty("reasoning_content").GetString() == reasoning, "wide_exact_reasoning_wire");
     }
 
     private static async Task ProfileInputAndAdmission()
@@ -256,7 +280,7 @@ static class RuntimeBudgetTests
         using var denied = F.Bridge(denyHandler, hooks: denyHooks);
         F.Check(!(await F.Run(denied)).EligibleForProductValidation && denyHandler.Sends == 0 && denyHooks.Before == 1, "no_permission_strengthening");
         using var limitHandler = new ControlledHandler((_, _) => throw new ProofFailure("logical_limit_send"));
-        using var limited = F.Bridge(limitHandler, new(100, 100, Cr1DevelopmentProfile.ProviderOutputTokens - 1));
+        using var limited = F.Bridge(limitHandler, new(100, 100, Cr1DevelopmentProfile.MinimumProviderOutputTokens - 1));
         var limit = await F.Run(limited);
         F.Check(limit.Termination == ActionHostTerminationReason.TokenLimit && !limit.EligibleForProductValidation &&
             limitHandler.Sends == 0, "insufficient_output_reservation_no_send");

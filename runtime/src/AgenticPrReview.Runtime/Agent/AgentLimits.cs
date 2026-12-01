@@ -311,8 +311,8 @@ internal enum Cr1DevelopmentRefusal
 
 internal static class Cr1DevelopmentProfile
 {
-    internal const string Id = "cr1-solus-internal5-cap";
-    internal const string PackageVersion = "0.1.0-internal.6";
+    internal const string Id = "cr1-solus-internal7-cap";
+    internal const string PackageVersion = "0.1.0-internal.7";
     internal const int RetainedAttempts = 128;
     internal const int RetainedRecords = 512;
     internal const int RetainedBytes = 2_097_152;
@@ -326,31 +326,37 @@ internal static class Cr1DevelopmentProfile
     internal const int ConcurrentTools = 1;
     internal const int AttemptsPerLogicalCall = 1;
     internal const int DurationSeconds = 1_800;
-    internal const int ProviderTimeoutSeconds = 45;
+    internal const int ProviderTimeoutSeconds = 120;
     internal const int SettlementGraceSeconds = 1;
     internal const int NonterminalDefinitions = 5;
-    internal const int RequestPayloadBytes = 163_840;
-    internal const int ResponsePayloadBytes = 65_536;
-    internal const int TextPayloadBytes = 16_384;
-    internal const int FinalPayloadBytes = 16_384;
+    internal const int RequestPayloadBytes = 262_144;
+    internal const int ResponsePayloadBytes = 131_072;
+    internal const int TextPayloadBytes = 32_768;
+    internal const int FinalPayloadBytes = 32_768;
     internal const int InstructionsBytes = 4_096;
     internal const int DataItemBytes = 4_096;
     internal const int ToolArgumentsBytes = 2_048;
     internal const int ToolResultBytes = 4_096;
-    internal const int ContinuationBytes = 8_192;
+    internal const int ContinuationBytes = 65_536;
     internal const int WireRequestBytes = 1_048_576;
-    internal const int WireResponseBytes = 524_288;
-    internal const int ProviderOutputTokens = 1_024;
+    internal const int WireResponseBytes = 1_048_576;
+    internal const int ProviderOutputTokens = 8_192;
+    internal const int MinimumProviderOutputTokens = 1_024;
     internal const int InputTokenThreshold = InputTokenAllowance;
     internal const int OutputTokenThreshold = OutputTokenAllowance;
     internal const int InputTokenReservation = 32_768;
-    internal const int OutputTokenReservation = 1_024;
+    internal const int OutputTokenReservation = ProviderOutputTokens;
     internal const int InputTokenAllowance = 1_179_648;
-    internal const int OutputTokenAllowance = 32_768;
+    internal const int OutputTokenAllowance = 65_536;
     internal const int CandidateRepairs = 1;
     internal const int CandidateSubmissions = 1 + CandidateRepairs;
     internal const int CandidateContinuations = 0;
     internal const bool RequireContinuation = true;
+
+    // A large round can fund eight full-size completions. Explicit small
+    // budgets keep the previous 1,024-token admission floor.
+    internal static int ProviderOutputForBudget(long allowance) =>
+        (int)Math.Clamp(allowance / 8, MinimumProviderOutputTokens, ProviderOutputTokens);
 
     // Numeric eligibility only. It cannot establish serializer correctness,
     // context authenticity, runtime acceptance, or useful workload capacity.

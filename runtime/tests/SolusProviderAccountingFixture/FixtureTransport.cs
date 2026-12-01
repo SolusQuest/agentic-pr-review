@@ -56,10 +56,16 @@ static class F
             inputs ?? [ProviderInput.Instruction("trusted policy"), ProviderInput.Data("synthetic input ☃")],
             continuation: continuation, requiredCapabilities: ProviderCapabilities.Continuation, bounds: bounds);
     internal static DeepSeekProvider Provider(HttpMessageHandler handler, int requestCap = 1_048_576,
-        int responseCap = 524_288, string credential = Credential, TimeSpan? timeout = null) => new(new(credential, 1024,
-            maximumRequestBodyBytes: requestCap, maximumResponseBodyBytes: responseCap, timeout: timeout ?? TimeSpan.FromSeconds(30)), handler);
+        int responseCap = 524_288, string credential = Credential, TimeSpan? timeout = null, int replayFrameBytes = 8192) =>
+        new(DeepSeekOptions.WithReplayLimit(credential, 1024, replayFrameBytes,
+            maximumRequestBodyBytes: requestCap, maximumResponseBodyBytes: responseCap,
+            timeout: timeout ?? TimeSpan.FromSeconds(30)), handler);
     internal static SolusReviewBridge Bridge(ControlledHandler handler, ReviewTokenBudget? budget = null,
-        ProofHooks? hooks = null) => new(Guid.NewGuid(), DeepSeekCredential.Create(Credential), hooks ?? new(), budget, handler);
+        ProofHooks? hooks = null)
+    {
+        handler.ExpectedOutputTokens = (int)Math.Clamp((budget?.OutputTokens ?? 65536) / 8, 1024, 8192);
+        return new(Guid.NewGuid(), DeepSeekCredential.Create(Credential), hooks ?? new(), budget, handler);
+    }
     internal static Task<SolusReviewOutcome> Run(SolusReviewBridge bridge, ProofDomain? domain = null,
         IReadOnlyList<SolusAgent.Runtime.Api.Configuration.RuntimeToolRegistration>? tools = null,
         TimeSpan? remaining = null, CancellationToken token = default,
@@ -70,6 +76,7 @@ static class F
 sealed class ControlledHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> operation) : HttpMessageHandler
 {
     internal int Sends { get; private set; }
+    internal int ExpectedOutputTokens { get; set; } = 1024;
     // Synthetic restricted wire witnesses only: never printed or persisted.
     internal List<string> Bodies { get; } = [];
     internal TaskCompletionSource Returned { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -86,7 +93,7 @@ sealed class ControlledHandler(Func<HttpRequestMessage, CancellationToken, Task<
         var root = json.RootElement;
         F.Check(root.GetProperty("model").GetString() == DeepSeekOptions.Model && !root.GetProperty("stream").GetBoolean() &&
             root.GetProperty("thinking").GetProperty("type").GetString() == "enabled" &&
-            root.GetProperty("reasoning_effort").GetString() == "high" && root.GetProperty("max_tokens").GetInt32() == 1024, "identity");
+            root.GetProperty("reasoning_effort").GetString() == "high" && root.GetProperty("max_tokens").GetInt32() == ExpectedOutputTokens, "identity");
         foreach (var canary in new[] { "GITHUB_SECRET_CANARY", "ACTIONS_SECRET_CANARY", "STATE_KEY_CANARY" })
             F.Check(!body.Contains(canary) && !message.Headers.ToString().Contains(canary), "ambient_isolation");
         try { return await operation(message, token); }

@@ -4,7 +4,7 @@ import { json, readBody } from './github-fixture.mjs';
 import { githubKey, providerKey, stateKey } from './official-platform.mjs';
 export const reasoningCanary = 'PRIVATE_D5_REASONING_CANARY';
 const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export function createProviderFixture(github, transaction, capacity = null) {
+export function createProviderFixture(github, transaction, capacity = null, outputTokens = 1024) {
   let requests = [],
     previousContext = null,
     context = null,
@@ -38,7 +38,7 @@ export function createProviderFixture(github, transaction, capacity = null) {
       for (const secret of [githubKey, providerKey, stateKey])
         assert.equal(bytes.includes(Buffer.from(secret)), false);
       assert.equal(body.model, 'deepseek-flash');
-      assert.equal(body.max_tokens, 1024);
+      assert.equal(body.max_tokens, outputTokens);
       assert.equal(body.stream, false);
       assert.deepEqual(body.thinking, { type: 'enabled' });
       assert.equal(body.reasoning_effort, 'high');
