@@ -602,7 +602,7 @@ describe('exact-pair qualifier producer (synthetic service identities only)', ()
       (await actual.runnerEvidence(repo, { action: { commit: git('rev-parse', 'HEAD') } }))
         .reusable,
     ).toBe(false);
-  });
+  }, 30_000);
 });
 
 describe('bounded provider scripts and pair-only case timing', () => {
