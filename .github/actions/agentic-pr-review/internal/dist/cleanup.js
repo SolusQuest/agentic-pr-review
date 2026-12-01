@@ -424,4 +424,4 @@ void runCompositePreparationCleanup().then((code) => {
 }, () => {
   process.exitCode = 1;
 });
-// Action source inventory sha256: a09b25719b8052976003a82488846340aee2088e23a154ccad9fbb6c668abc54
+// Action source inventory sha256: 65089809e2337dd14d0c3e2f6b3437d996aa68bcd738f2435e437a2784faf09c
