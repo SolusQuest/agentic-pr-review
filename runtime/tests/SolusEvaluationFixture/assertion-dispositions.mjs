@@ -862,6 +862,174 @@ function applySolusCapacityFixtureSuccessors(repository, record, providerFixture
   }
 }
 
+// Preserve historical cleanup assertions while binding the no-write bootstrap
+// regression and the authenticated recovery of an already stored empty record.
+function applyEmptyTerminalCleanupFixtureSuccessor(repository, record) {
+  const path =
+    'runtime/tests/AgenticPrReview.Runtime.Tests/Host/State/Transactions/RetainedStateTransactionEndToEndTests.cs';
+  const previous = 'afa004c153c8b248c7016025d94594d2044fe7de321a57cc37581523ab6caa43';
+  const current = '5f125f2de0e2d8db659d4089a70e43ceb8f84d36aee2141ea39f123d92767307';
+  const bytes = pinned(repository, path, current);
+  const edits = [
+    {
+      method: 'InterruptedEmptyTerminalCleanupDoesNotBecomeP5Conflict',
+      start: 80382,
+      oldLength: 2146,
+      length: 3024,
+      oldBody: 'dd1c7fc161e76f268b4841a8336e1c6fd4643c3c4c7fc470502a0c1b1afb2c38',
+      body: '4cb17639bc80017ca7f80ec78038f81435c674f59a5815176012d5e76f1b7744',
+      reason:
+        'The authenticated fixture seeds a stored empty record, verifies interrupted deletion keeps it, and checks recovery removes it without a second upload.',
+    },
+    {
+      method: 'SuccessfulTwoRunCleanupProtectsSelectedPredecessor',
+      start: 82528,
+      oldLength: 4897,
+      length: 5695,
+      oldBody: '948ee29df653d5ba4d68e5375060a6954205d15bdc6a76c9760496c81a579782',
+      body: 'ac4e49ad430b59b6c4dacbb52ce0c50fb95acd9857bd410fadda883728f3c220',
+      reason:
+        'Bootstrap cleanup with no targets now performs zero writes under a deletion fault and the distinct next head still consumes the accepted predecessor.',
+    },
+  ];
+  const source = record.current_sources.find((row) => row.path === path);
+  assert.equal(source.sha256, previous, path);
+  source.sha256 = current;
+  for (const row of record.current_owners.filter((entry) => entry.source === path)) {
+    assert.equal(row.source_sha256, previous, row.method);
+    const start = row.utf8_start;
+    const change = edits.find((edit) => edit.method === row.method);
+    const shift = edits.reduce((delta, edit) => {
+      if (edit.start + edit.oldLength <= start) return delta + edit.length - edit.oldLength;
+      assert.ok(edit === change || start + row.utf8_length <= edit.start, row.method);
+      return delta;
+    }, 0);
+    if (change) {
+      assert.equal(start, change.start, row.method);
+      assert.equal(row.utf8_length, change.oldLength, row.method);
+      assert.equal(row.body_sha256, change.oldBody, row.method);
+      row.utf8_length = change.length;
+      row.body_sha256 = change.body;
+      const origin = record.original_methods.find((entry) => entry.current === identity(row));
+      assert.equal(origin.original.body_sha256, change.oldBody, row.method);
+      assert.equal(origin.disposition.kind, 'unchanged-body', row.method);
+      origin.disposition = {
+        kind: 'current-owner-revised',
+        reason: change.reason,
+        equivalence_claimed: false,
+      };
+      if (change === edits[1]) {
+        const revisions = new Map([
+          [
+            'Assert.True(cleanup.Completed, cleanup.Code)',
+            'Assert.True(bootstrapCleanup.Completed, bootstrapCleanup.Code)',
+          ],
+          [
+            'Assert.Equal(bootstrapUploads + 1, fixture.Store.UploadCalls)',
+            'Assert.Equal(bootstrapUploads, bootstrapUploadsAfterCleanup)',
+          ],
+          [
+            'Assert.Equal(bootstrapDeletes + 1, fixture.Store.DeleteCalls)',
+            'Assert.Equal(bootstrapDeletes, bootstrapDeletesAfterCleanup)',
+          ],
+          [
+            'Assert.True(bootstrapObjects.SequenceEqual(fixture.Store.Objects))',
+            'Assert.True(bootstrapObjects.SequenceEqual(bootstrapObjectsAfterCleanup))',
+          ],
+        ]);
+        for (const assertion of origin.assertion_dispositions) {
+          const revised = revisions.get(assertion.original_expression);
+          if (revised !== undefined) {
+            assertion.current_expression = revised;
+            assertion.disposition = 'expression-revised-in-current-domain';
+            revisions.delete(assertion.original_expression);
+          }
+        }
+        assert.equal(revisions.size, 0, row.method);
+      }
+    }
+    row.source_sha256 = current;
+    row.utf8_start += shift;
+    assert.equal(
+      sha(bytes.subarray(row.utf8_start, row.utf8_start + row.utf8_length)),
+      row.body_sha256,
+      row.method,
+    );
+  }
+  for (const rollforward of record.source_rollforwards.filter((entry) => entry.path === path)) {
+    assert.equal(rollforward.current_sha256, previous, path);
+    rollforward.current_sha256 = current;
+  }
+  record.source_rollforwards.push({ path, original_sha256: previous, current_sha256: current });
+}
+
+// Higher-attempt recovery still preserves durable product state. Skipping the
+// empty terminal cleanup removes one upload and its matching deletion.
+function applyEmptyTerminalCleanupRecoverySuccessor(repository, record) {
+  const path =
+    'runtime/tests/AgenticPrReview.Runtime.Tests/Host/Action/ActionHostCompositionTests.cs';
+  const previous = '5beafd4f5885d0773da4e277122865331b5ae5d6b976fd5439aab836e3c6d2ec';
+  const current = '95715524e6f0323313564b6f7c4208015665c0c0f1389ffc9c26378f07499ce4';
+  const bytes = pinned(repository, path, current);
+  const source = record.current_sources.find((row) => row.path === path);
+  assert.equal(source.sha256, previous, path);
+  source.sha256 = current;
+  for (const row of record.current_owners.filter((entry) => entry.source === path)) {
+    assert.equal(row.source_sha256, previous, row.method);
+    row.source_sha256 = current;
+    if (row.method === 'TrustedV2ContinuesWithCurrentPayloadAndRecoversHigherAttempt') {
+      assert.equal(row.utf8_start, 30502);
+      assert.equal(row.utf8_length, 8989);
+      assert.equal(
+        row.body_sha256,
+        'f4dea39100417dc1f4b90b4d67d454f9638ee21a1f1dd5ef6a527f14992064eb',
+      );
+      row.body_sha256 = 'dc57fc680737ba4252bdcb56a673fa2b5a56c22aa6d104a147a1d89a94aed56e';
+      const origin = record.original_methods.find((entry) => entry.current === identity(row));
+      assert.equal(
+        origin.original.body_sha256,
+        'f4dea39100417dc1f4b90b4d67d454f9638ee21a1f1dd5ef6a527f14992064eb',
+      );
+      assert.equal(origin.disposition.kind, 'unchanged-body');
+      origin.disposition = {
+        kind: 'current-owner-revised',
+        reason:
+          'Higher-attempt recovery retains the same durable state, with one fewer upload and deletion because an empty cleanup needs no new record.',
+        equivalence_claimed: false,
+      };
+      const revisions = new Map([
+        [
+          'Assert.Equal(continuationUploads + 5, store.UploadCalls)',
+          'Assert.Equal(continuationUploads + 4, store.UploadCalls)',
+        ],
+        [
+          'Assert.Equal(continuationDeletes + 9, store.DeleteCalls)',
+          'Assert.Equal(continuationDeletes + 8, store.DeleteCalls)',
+        ],
+      ]);
+      for (const assertion of origin.assertion_dispositions) {
+        const revised = revisions.get(assertion.original_expression);
+        if (revised !== undefined) {
+          assertion.current_expression = revised;
+          assertion.disposition = 'expression-revised-in-current-domain';
+          revisions.delete(assertion.original_expression);
+        }
+      }
+      assert.equal(revisions.size, 0, row.method);
+    }
+    assert.equal(
+      sha(bytes.subarray(row.utf8_start, row.utf8_start + row.utf8_length)),
+      row.body_sha256,
+      row.method,
+    );
+  }
+  for (const rollforward of record.source_rollforwards.filter((entry) => entry.path === path)) {
+    assert.equal(rollforward.current_sha256, previous, path);
+    rollforward.current_sha256 = current;
+  }
+  record.source_rollforwards.push({ path, original_sha256: previous, current_sha256: current });
+}
+
 // R7 extends this primary closure. Frozen S5 records and relationships retain
 // their original meaning; every current override names an exact old body.
 export function verifyR7AssertionSuccessor(repository) {
@@ -901,6 +1069,8 @@ export function verifyR7AssertionSuccessor(repository) {
   applyProviderFixtureSuccessors(record, wideFixtures);
   applyManagedDiagnosticSuccessor(record);
   applyOriginalRuntimePreviewFixtureSuccessor(record);
+  applyEmptyTerminalCleanupFixtureSuccessor(repository, record);
+  applyEmptyTerminalCleanupRecoverySuccessor(repository, record);
   for (const row of record.historical_records) pinned(repository, row.path, row.sha256);
   const sources = new Map();
   for (const row of record.current_sources) {

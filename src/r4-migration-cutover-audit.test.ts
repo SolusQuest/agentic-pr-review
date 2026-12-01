@@ -940,7 +940,10 @@ describe('S5 finite full Framework golden selector', () => {
     expect(expected.continuation.sticky_lineage_digest).toBe(
       original.continuation.sticky_lineage_digest,
     );
-    expect(expected.official_bridge.delete).toBe(original.official_bridge.delete);
+    expect(original.official_bridge.delete).toBe(70);
+    expect(expected.official_bridge.delete).toBe(61);
+    expect(expected.official_bridge.finalize).toBe(163);
+    expect(expected.scenarios[0].StateOperations).toBe(1023);
     expect(() => verifyS5FrameworkEvidence(root, original)).toThrow();
   });
   test.each([
@@ -1003,6 +1006,8 @@ describe('S5 finite full Framework golden selector', () => {
     'missing-boundary',
     'source-substitution',
     'wrong-identity',
+    'previous-cleanup-state-count',
+    'previous-cleanup-delete-identity',
     'mutation-scope',
   ])('rejects actual evidence %s drift', async (mutation) => {
     const { createS5FrameworkGolden, verifyS5FrameworkEvidence } = await import(selectorPath);
@@ -1033,6 +1038,10 @@ describe('S5 finite full Framework golden selector', () => {
     if (mutation === 'missing-boundary') delete value.scenarios[2].CurrentWorkBoundarySatisfied;
     if (mutation === 'source-substitution') value.historical_golden_sha256 = '0'.repeat(64);
     if (mutation === 'wrong-identity') value.continuation.state_identity_digest = '0'.repeat(64);
+    if (mutation === 'previous-cleanup-state-count') value.scenarios[0].StateOperations = 1079;
+    if (mutation === 'previous-cleanup-delete-identity')
+      value.normalized_exact_delete_identity_digest =
+        '6dcb8a5b15092ce2453b8bd24a91073c873ec4ffe993ca92a4ddcb28f93090e3';
     if (mutation === 'mutation-scope') value.official_bridge.delete++;
     expect(() => verifyS5FrameworkEvidence(root, value)).toThrow();
   });

@@ -1830,14 +1830,22 @@ public sealed class RetainedStateTransactionEndToEndTests
             fixture.Context, first.Acceptance, CancellationToken.None);
         using var authorization = Assert.IsType<RetainedStateCleanupAuthorization>(plan.Value);
         Assert.Empty(authorization.Targets);
+        var formerRecord = await SeedEmptyTerminalCleanupAsync(fixture, authorization);
+        var retryPlan = await RestrictedStateService.PlanRetainedStateCleanupAsync(
+            fixture.Context, first.Acceptance, CancellationToken.None);
+        using var retryAuthorization = Assert.IsType<RetainedStateCleanupAuthorization>(retryPlan.Value);
+        Assert.Empty(retryAuthorization.Targets);
+        var initialDeletes = fixture.Store.DeleteCalls;
         fixture.Store.DeleteFailuresRemaining = 1;
         fixture.Store.NextDeleteFailure = OpaqueStoreFailure.Io;
         fixture.Store.NextDeleteMutationState = OpaqueStoreMutationState.NotCommitted;
         var interrupted = await RestrictedStateService.CleanupRetainedStateAsync(fixture.Context,
-            new RetainedStateCleanupRequest(first.Acceptance, authorization,
+            new RetainedStateCleanupRequest(first.Acceptance, retryAuthorization,
                 fixture.Time.UnixSeconds + StateRetentionRequirements.ScopedPlatformRequestSeconds),
             CancellationToken.None);
         Assert.False(interrupted.Completed);
+        Assert.Equal(initialDeletes + 1, fixture.Store.DeleteCalls);
+        Assert.Contains(formerRecord, fixture.Store.Objects);
         fixture.Context.Dispose();
 
         var restored = await RestoreFixtureAsync(fixture);
@@ -1851,13 +1859,20 @@ public sealed class RetainedStateTransactionEndToEndTests
         var acceptedResult = await RestrictedStateService.RecoverVerifiedRetainedStateAcceptanceAsync(
             restoredContext, CancellationToken.None);
         var accepted = Assert.IsType<VerifiedRetainedStateAcceptance>(acceptedResult.Value);
+        var uploads = fixture.Store.UploadCalls;
+        var deletes = fixture.Store.DeleteCalls;
         await ExecuteCleanupAsync(restored, accepted);
+        Assert.Equal(uploads, fixture.Store.UploadCalls);
+        Assert.Equal(deletes + 1, fixture.Store.DeleteCalls);
+        Assert.DoesNotContain(formerRecord, fixture.Store.Objects);
     }
 
     [Fact]
     public async Task SuccessfulTwoRunCleanupProtectsSelectedPredecessor()
     {
-        var fixture = await CreateCurrentContinuationFixtureAsync(extraRetentionSeconds: 0);
+        var fixture = await CreateFixtureAsync(
+            extraRetentionSeconds: 0,
+            route: ActionHostAuthorizationRoute.WorkflowDispatch);
         using var currentSupport32 = fixture.Support;
         var first = await AcceptGenerationAsync(fixture, commentId: 1810);
         Assert.Equal(0, first.Generation);
@@ -1870,31 +1885,35 @@ public sealed class RetainedStateTransactionEndToEndTests
                 fixture.Context,
                 first.Acceptance,
                 CancellationToken.None);
-        using (var bootstrapAuthorization = Assert.IsType<
-            RetainedStateCleanupAuthorization>(bootstrapPlan.Value))
-        {
-            Assert.Empty(bootstrapAuthorization.Targets);
-            var cleanup = await RestrictedStateService
-                .CleanupRetainedStateAsync(
-                    fixture.Context,
-                    new RetainedStateCleanupRequest(
-                        first.Acceptance,
-                        bootstrapAuthorization,
-                        fixture.Time.UnixSeconds +
-                            StateRetentionRequirements
-                                .ScopedPlatformRequestSeconds),
-                    CancellationToken.None);
-            Assert.True(cleanup.Completed, cleanup.Code);
-        }
-
-        Assert.Equal(bootstrapUploads + 1, fixture.Store.UploadCalls);
-        Assert.Equal(bootstrapDeletes + 1, fixture.Store.DeleteCalls);
-        Assert.True(bootstrapObjects.SequenceEqual(fixture.Store.Objects));
+        using var bootstrapAuthorization = Assert.IsType<
+            RetainedStateCleanupAuthorization>(bootstrapPlan.Value);
+        Assert.Empty(bootstrapAuthorization.Targets);
+        // A delete outage must not leave an unnecessary H1 marker that blocks
+        // restored selection on the next head.
+        fixture.Store.DeleteFailuresRemaining = 1;
+        fixture.Store.NextDeleteFailure = OpaqueStoreFailure.Io;
+        fixture.Store.NextDeleteMutationState = OpaqueStoreMutationState.NotCommitted;
+        var bootstrapCleanup = await RestrictedStateService
+            .CleanupRetainedStateAsync(
+                fixture.Context,
+                new RetainedStateCleanupRequest(
+                    first.Acceptance,
+                    bootstrapAuthorization,
+                    fixture.Time.UnixSeconds +
+                        StateRetentionRequirements.ScopedPlatformRequestSeconds),
+                CancellationToken.None);
+        fixture.Store.DeleteFailuresRemaining = 0;
+        fixture.Store.NextDeleteFailure = OpaqueStoreFailure.None;
+        var bootstrapUploadsAfterCleanup = fixture.Store.UploadCalls;
+        var bootstrapDeletesAfterCleanup = fixture.Store.DeleteCalls;
+        var bootstrapObjectsAfterCleanup = fixture.Store.Objects;
         fixture.Context.Dispose();
 
+        var nextHead = new string('f', 40);
         var successor = await RestoreFixtureAsync(
             fixture,
-            newWorkflowRun: true);
+            newWorkflowRun: true,
+            reviewedHeadSha: nextHead);
         using var currentSupport33 = successor.Support;
         using var successorContext = successor.Context;
         bool? continuationHadPredecessorCopy = null;
@@ -1904,7 +1923,12 @@ public sealed class RetainedStateTransactionEndToEndTests
             observePredecessorCopy:
                 value => continuationHadPredecessorCopy = value);
         Assert.Equal(1, second.Generation);
+        Assert.Equal(nextHead, second.Publication.ReviewedHeadSha);
         Assert.True(continuationHadPredecessorCopy);
+        Assert.True(bootstrapCleanup.Completed, bootstrapCleanup.Code);
+        Assert.Equal(bootstrapUploads, bootstrapUploadsAfterCleanup);
+        Assert.Equal(bootstrapDeletes, bootstrapDeletesAfterCleanup);
+        Assert.True(bootstrapObjects.SequenceEqual(bootstrapObjectsAfterCleanup));
 
         var continuationObjects = successor.Store.Objects;
         var continuationUploads = successor.Store.UploadCalls;
@@ -4071,8 +4095,51 @@ public sealed class RetainedStateTransactionEndToEndTests
         Assert.True(cleanup.Completed, cleanup.Code);
     }
 
-    private static async Task<ProductionInventoryRead>
-        ReadProductionInventoryAsync(TransactionFixture fixture)
+    private static Task<OpaqueStoreObjectMetadata> SeedEmptyTerminalCleanupAsync(
+        TransactionFixture fixture,
+        RetainedStateCleanupAuthorization authorization) =>
+        WithProductionLocatorAsync(fixture, (locator, access, scope) =>
+        {
+            var selected = fixture.Selected;
+            Assert.True(RetainedStateCleanupRecordCodec.TryCreate(
+                authorization.TerminalAcceptanceIdentity,
+                selected.BaseScopeDigest,
+                selected.Epoch,
+                selected.SessionId,
+                authorization.InventoryDigest,
+                [],
+                out var cleanup));
+            Assert.True(RetainedStateCleanupRecordCodec.TryEncode(cleanup, out var payload));
+            var now = fixture.Time.UnixSeconds;
+            var logicalExpiry = checked(now + StateRetentionRequirements.ScopedPlatformRequestSeconds);
+            Assert.True(RetainedStateRetention.TryOpaque(now, logicalExpiry, out var platformExpiry));
+            Assert.True(RetainedStatePersistence.TryPrepareEnvelope(
+                locator, access, scope, selected, StateObjectClass.Cleanup,
+                authorization.TerminalAcceptanceIdentity, null,
+                fixture.Launch.RunId.ToString(CultureInfo.InvariantCulture),
+                fixture.Launch.RunAttempt, now, logicalExpiry, platformExpiry, payload,
+                out var name, out var envelope, out var header, out var code), code);
+            var metadata = fixture.Store.Add(envelope, platformExpiry, name: name);
+            Assert.Equal(header!.ProducingRunIdentity, metadata.ProducingRun.Identity);
+            Assert.Equal(header.ProducingRunAttempt, metadata.ProducingRun.Attempt);
+            return Task.FromResult(metadata);
+        });
+
+    private static Task<ProductionInventoryRead> ReadProductionInventoryAsync(
+        TransactionFixture fixture) =>
+        WithProductionLocatorAsync(fixture, async (locator, access, scope) =>
+        {
+            var result = await new ScopedStateInventory(fixture.Store).ReadAsync(
+                locator, access, scope, fixture.Selected.BaseScopeDigest,
+                CancellationToken.None);
+            Assert.True(result.Succeeded, result.Code);
+            return new ProductionInventoryRead(
+                Assert.IsType<ScopedStateInventorySnapshot>(result.Snapshot));
+        });
+
+    private static async Task<T> WithProductionLocatorAsync<T>(
+        TransactionFixture fixture,
+        Func<LocatorContext, AuthorizedLocatorAccess, LineageBaseScope, Task<T>> read)
     {
         var request = new ArtifactStateRestoreRequest(
             fixture.Launch,
@@ -4120,17 +4187,7 @@ public sealed class RetainedStateTransactionEndToEndTests
         Assert.True(locatorResult.Succeeded, locatorResult.Code);
         using var locator = Assert.IsType<LocatorContext>(
             locatorResult.Context);
-        var inventoryResult = await new ScopedStateInventory(fixture.Store)
-            .ReadAsync(
-                locator,
-                access,
-                AuthorizedAcceptedStateComposer.BaseScope(authorization),
-                fixture.Selected.BaseScopeDigest,
-                CancellationToken.None);
-        Assert.True(inventoryResult.Succeeded, inventoryResult.Code);
-        return new ProductionInventoryRead(
-            Assert.IsType<ScopedStateInventorySnapshot>(
-                inventoryResult.Snapshot));
+        return await read(locator, access, AuthorizedAcceptedStateComposer.BaseScope(authorization));
     }
 
     internal static async Task<TransactionFixture> RestoreFixtureAsync(

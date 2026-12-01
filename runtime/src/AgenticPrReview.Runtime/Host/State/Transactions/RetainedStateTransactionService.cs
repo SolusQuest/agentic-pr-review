@@ -4853,6 +4853,14 @@ internal sealed partial class RetainedStateTransactionService
                         RetainedStateTransactionCodes.Conflict);
                 }
 
+                // An empty plan has no deletions to reconcile. Only a retained
+                // cleanup record needs the normal authenticated readback and removal.
+                if (authorization.Targets.IsEmpty)
+                {
+                    return new RetainedStateCleanupResult(
+                        acceptance, Completed: true, RetainedStateTransactionCodes.Ready);
+                }
+
                 byte[] envelope = [];
                 var envelopeCode = RetainedStateTransactionCodes.Invalid;
                 if (!authority.TryGetPersistenceContext(

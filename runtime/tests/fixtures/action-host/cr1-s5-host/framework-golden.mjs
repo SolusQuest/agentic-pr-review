@@ -80,6 +80,7 @@ export function createS5FrameworkGolden(repository, supplied) {
   expected.continuation.prior_native_history_absent = true;
   expected.continuation.sdk_context_import_qualified = false;
   applyFiniteDispositions(expected, contract);
+  applyEmptyTerminalCleanupSuccessor(expected);
   return expected;
 }
 
@@ -146,6 +147,57 @@ function applyFiniteDispositions(expected, contract) {
     delta['official_bridge.rest_not_modified'] + delta['official_bridge.rest_primary'],
   );
   assert.equal(delta['official_bridge.rest_secondary_points'], delta['official_bridge.rest']);
+}
+
+// Both framework repetitions at 35e7ce58c59a3b2df306da0d6bca14d18d0aab91
+// (jobs 142837949128 and 142837949022) observed these exact deltas when nine
+// empty cleanups no longer uploaded, read back or deleted a cleanup record.
+// Roll forward only those fields after the frozen S5 contract is applied.
+function applyEmptyTerminalCleanupSuccessor(expected) {
+  const scenarioOperations = {
+    'dispatch-bootstrap': 1079,
+    'artifact-delayed-visibility': 1099,
+    'artifact-upload-outcome-unknown': 1078,
+    'artifact-delete-outcome-unknown': 1079,
+    'workflow-run': 1079,
+    'delete-exact': 1079,
+    inline: 1079,
+    'inline-warning': 1079,
+    'crash-recovery': 774,
+  };
+  for (const [name, previous] of Object.entries(scenarioOperations)) {
+    const scenario = expected.scenarios.find((item) => item.name === name);
+    assert.equal(scenario.StateOperations, previous);
+    scenario.StateOperations = previous - 56;
+  }
+
+  const counters = {
+    blob: [336, 318],
+    delete: [70, 61],
+    finalize: [172, 163],
+    rest: [24937, 24188],
+    rest_not_modified: [23742, 23066],
+    rest_primary: [1195, 1122],
+    rest_secondary_points: [25217, 24432],
+    signed_download: [193, 184],
+    twirp: [340, 322],
+  };
+  for (const [key, [previous, current]] of Object.entries(counters)) {
+    assert.equal(expected.official_bridge[key], previous);
+    expected.official_bridge[key] = current;
+  }
+  assert.equal(
+    expected.continuation.state_identity_digest,
+    '4f455f5f041c6438b7bbc32d7d004671d605c606f82efdd3637d61e6c4cb31da',
+  );
+  expected.continuation.state_identity_digest =
+    '68de1afb23391cfacf0b24709fc6ec00c54337e6e288b837fe4c53c43f1c8db0';
+  assert.equal(
+    expected.normalized_exact_delete_identity_digest,
+    '6dcb8a5b15092ce2453b8bd24a91073c873ec4ffe993ca92a4ddcb28f93090e3',
+  );
+  expected.normalized_exact_delete_identity_digest =
+    '6a7d4fb3f4c01b40ca29afbfd2902ec43bf0a0cd530ac8b6cea88a63b9fb4a28';
 }
 
 export function verifyS5FrameworkEvidence(repository, actual) {
