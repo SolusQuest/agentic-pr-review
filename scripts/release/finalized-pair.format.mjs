@@ -72,6 +72,10 @@ export const INTERNAL5_QUALIFICATION_SCOPE = Object.freeze({
   ...QUALIFICATION_SCOPE,
   profile: 'cr1-solus-internal5-cap',
 });
+export const INTERNAL7_QUALIFICATION_SCOPE = Object.freeze({
+  ...QUALIFICATION_SCOPE,
+  profile: 'cr1-solus-internal7-cap',
+});
 export function qualificationScopeFor(identity) {
   const version = identity?.releaseVersion;
   if (version === 'v0.2.0-internal.6') {

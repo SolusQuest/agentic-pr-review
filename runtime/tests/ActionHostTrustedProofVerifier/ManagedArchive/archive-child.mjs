@@ -137,7 +137,7 @@ try {
   );
   const solus = closure.dependencies.filter((x) => x.id.startsWith('solusagent.'));
   assert.equal(solus.length, 5);
-  assert.ok(solus.every((x) => x.version === '0.1.0-internal.6'));
+  assert.ok(solus.every((x) => x.version === '0.1.0-internal.7'));
   assert.equal(settings.compiled.compiledIdentity, receipt.identity.informationalVersion);
   const runtime = await readFile(join(root, 'runtime.tar.gz'));
   const bundle = await readFile(join(actionRoot, 'internal/dist/index.js'));
@@ -155,7 +155,7 @@ try {
   operationTrace = createOperationTrace();
   const transaction = createTransactionObservation();
   const github = createGitHubFixture(workflow, operationTrace, transaction),
-    provider = createProviderFixture(github, transaction, capacity);
+    provider = createProviderFixture(github, transaction, capacity, 8192);
   const map = pair
     ? JSON.parse(await readFile(join(actionRoot, 'payload-map.json'), 'utf8'))
     : {

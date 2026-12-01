@@ -4,6 +4,7 @@ import { hex, parseCanonical, timestamp } from '../release/candidate.mjs';
 import {
   exact,
   INTERNAL5_QUALIFICATION_SCOPE,
+  INTERNAL7_QUALIFICATION_SCOPE,
   QUALIFICATION_SCOPE,
   parseFinalizedPair,
   inspectQualificationArchive,
@@ -60,6 +61,17 @@ const capacityByProfile = new Map([
       seconds: 1800,
       input: 1179648,
       output: 32768,
+    }),
+  ],
+  [
+    INTERNAL7_QUALIFICATION_SCOPE.profile,
+    Object.freeze({
+      calls: 32,
+      tools: 64,
+      batch: 16,
+      seconds: 1800,
+      input: 1179648,
+      output: 65536,
     }),
   ],
 ]);

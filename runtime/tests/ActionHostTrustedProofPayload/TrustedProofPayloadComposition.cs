@@ -525,9 +525,9 @@ internal static class OriginalRuntimePreviewHost
             AgenticPrReview.Runtime.Agent.Cr1DevelopmentProfile.OutputTokenReservation,
             AgenticPrReview.Runtime.Agent.Cr1DevelopmentProfile.OutputTokenAllowance,
             AgenticPrReview.Runtime.Agent.Cr1DevelopmentProfile.ProviderTimeoutSeconds);
-        if (profile != ("cr1-solus-internal5-cap", 32, 32, 1800, 1, 32, 64, 16, 1, 2, 1, 0, 8192) ||
-            capacity != (128, 512, 2097152, 384, 163840, 65536, 16384, 16384, 1048576, 524288,
-                1179648, 32768, 1024, 1024, 32768, 45))
+        if (profile != ("cr1-solus-internal7-cap", 32, 32, 1800, 1, 32, 64, 16, 1, 2, 1, 0, 65536) ||
+            capacity != (128, 512, 2097152, 384, 262144, 131072, 32768, 32768, 1048576, 1048576,
+                1179648, 32768, 8192, 8192, 65536, 120))
             throw new InvalidOperationException("APR_TEST_ORIGINAL_CAPACITY_PROFILE");
         var role = OriginalRuntimeReferenceBuildIdentity.SourceRole switch {
             "pr" => OriginalRuntimePreviewSourceRole.PullRequest,

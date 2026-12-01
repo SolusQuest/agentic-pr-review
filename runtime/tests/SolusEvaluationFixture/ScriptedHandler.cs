@@ -64,7 +64,7 @@ internal sealed class ScriptedHandler : HttpMessageHandler
         using var wire = JsonDocument.Parse(body);
         var value = wire.RootElement;
         Proof.Require(value.GetProperty("model").GetString() == "deepseek-flash" &&
-            value.GetProperty("max_tokens").GetInt32() == 1024 &&
+            value.GetProperty("max_tokens").GetInt32() == 8192 &&
             value.GetProperty("thinking").GetProperty("type").GetString() == "enabled" &&
             value.GetProperty("reasoning_effort").GetString() == "high" &&
             !value.GetProperty("stream").GetBoolean() && value.GetProperty("tools").GetArrayLength() == 5,

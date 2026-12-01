@@ -42,6 +42,7 @@ internal static class Program
             if (mode == "invalid-event") fixture.Authorization.EventReader.Bytes = [];
             if (mode is "readback" or "readback-reset") { await Readback(fixture); return 0; }
             using var handler = new ScriptedHandler(corpus, id) { PrivateReasoning = true, Restored = !seed && !resetting,
+                ExpectedOutputTokens = tight ? 1024 : 8192,
                 Malformed = mode == "malformed-response", MissingUsage = mode == "missing-usage",
                 MixedFinal = mode == "mixed-final", Ahead = ahead && !seed && mode != "stale-evidence" };
             if (mode == "cancel-provider") handler.BeforeResponse = fixture.Fault.Cancellation.Cancel;

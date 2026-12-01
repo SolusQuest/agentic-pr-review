@@ -16,7 +16,8 @@ internal sealed class SolusDeepSeekAdapter : IModelProvider, IProviderContextPer
         HttpMessageHandler? controlledTransport = null)
     {
         this.facts = facts;
-        var options = new DeepSeekOptions(credential.Value, Cr1DevelopmentProfile.ProviderOutputTokens,
+        var options = DeepSeekOptions.WithReplayLimit(credential.Value, facts.ProviderOutputTokens,
+            maximumReplayFrameBytes: Cr1DevelopmentProfile.ContinuationBytes,
             endpoint: new(DeepSeekOptions.OfficialEndpoint),
             maximumRequestBodyBytes: Cr1DevelopmentProfile.WireRequestBytes,
             maximumResponseBodyBytes: Cr1DevelopmentProfile.WireResponseBytes,

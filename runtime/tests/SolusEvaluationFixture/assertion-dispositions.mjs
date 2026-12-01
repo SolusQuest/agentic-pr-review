@@ -269,10 +269,8 @@ function applySolus5ProjectSuccessor(record) {
 }
 
 // Bind the exact selected .6 project while preserving the prior package successor.
-function applySolus6ProjectSuccessor(record) {
+function applySelectedSolusProjectSuccessor(record, previous, current) {
   const path = 'runtime/src/AgenticPrReview.Runtime/AgenticPrReview.Runtime.csproj';
-  const previous = '1dbd29e577b65524b5a006d812769d7b2544bde6057c80c420ca746330436dc4';
-  const current = 'dc9c470a3cf1ece2a77043842a89afdb8f7f14f1f06cb6ae5733bb5346054b18';
   const source = record.current_sources.find((row) => row.path === path);
   assert.equal(source.sha256, previous, path);
   source.sha256 = current;
@@ -295,8 +293,38 @@ function applySolus5StateGoldenSuccessor(repository, record) {
   const repaired = '75544ac6e9e0e51426c0d264f38adb5b42030b73f8e8533bdb1e982e0e95a5a3';
   const replay = '80800e6dea400a144810b3cd98563690cf807e350b634801d6fec8dd7394e699';
   const capacity = '7ac68dc641dff73f852a52d7b8de6977a96355a65546f95fdc157b40a82933a9';
-  const selected = '564c0eb8d6559e1d2ddd0fe36d359ff90e21eb2939224bc4fed2d7f5eac6e2bd';
+  const selected = 'bc1144a665eecd1cac9d88d1c2ed2694e78f7a26d518f3cedb35cc99e43d6b7a';
   const selectedBytes = pinned(repository, path, selected);
+  let packageBytes = selectedBytes;
+  const currentPackageInverse = [
+    [
+      '    private const string HistoricalInternal6Golden = "QVBSU09MMDEBABAAMC4xLjAtaW50ZXJuYWwuNhcAY3IxLXNvbHVzLWludGVybmFsNS1jYXABP1IPAjtZQx6Kz6YlRPKHYAIAAAABAAAAP9AjZQIgg2cvi6QQLLXv0B8HGVJjSdJEthSKTTmMuToRERERERERERERERERERERERERERERERERERERERERESIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiABEiM0RVZneImaq7zN3u/xAhMkNUZXaHmKm6y9zt/g//7t3Mu6qZiHdmVUQzIhEAVGNygZCrze8BI0VniavN7wgAAAAA/4DAQQp7fQ==";\n    private const string Golden = "QVBSU09MMDEBABAAMC4xLjAtaW50ZXJuYWwuNxcAY3IxLXNvbHVzLWludGVybmFsNy1jYXABP1IPAjtZQx6Kz6YlRPKHYAIAAAABAAAA5WAVBw+muxo7pvG7ycT0rCWO6UhVNO8AqtprPvjMvFcRERERERERERERERERERERERERERERERERERERERERESIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiABEiM0RVZneImaq7zN3u/xAhMkNUZXaHmKm6y9zt/g//7t3Mu6qZiHdmVUQzIhEAVGNygZCrze8BI0VniavN7wgAAAAA/4DAQQp7fQ==";\n    private const string GoldenHash = "0f8ccf0543716bb593bf41bbc5e1deb166a6e943e4d877716b6eda36c432d636";\n',
+      '    private const string Golden = "QVBSU09MMDEBABAAMC4xLjAtaW50ZXJuYWwuNhcAY3IxLXNvbHVzLWludGVybmFsNS1jYXABP1IPAjtZQx6Kz6YlRPKHYAIAAAABAAAAP9AjZQIgg2cvi6QQLLXv0B8HGVJjSdJEthSKTTmMuToRERERERERERERERERERERERERERERERERERERERERESIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiABEiM0RVZneImaq7zN3u/xAhMkNUZXaHmKm6y9zt/g//7t3Mu6qZiHdmVUQzIhEAVGNygZCrze8BI0VniavN7wgAAAAA/4DAQQp7fQ==";\n    private const string GoldenHash = "eff7a089e14e70990177c651f4973fde5d5d0f34db5d7c54674d6a12fd22816f";\n',
+    ],
+    ['    [InlineData(HistoricalInternal6Golden)]\n', ''],
+    [
+      '    public void PreviousPackageOrProfileIsIncompatible(string golden)\n',
+      '    public void PreviousProfileWithSamePackageIsIncompatible(string golden)\n',
+    ],
+  ];
+  for (const [inserted, previous] of currentPackageInverse) {
+    const fragment = Buffer.from(inserted);
+    const offset = packageBytes.indexOf(fragment);
+    assert.ok(
+      offset >= 0 && packageBytes.indexOf(fragment, offset + 1) < 0,
+      'unique exact current package oracle inverse',
+    );
+    packageBytes = Buffer.concat([
+      packageBytes.subarray(0, offset),
+      Buffer.from(previous),
+      packageBytes.subarray(offset + fragment.length),
+    ]);
+  }
+  assert.equal(
+    sha(packageBytes),
+    '564c0eb8d6559e1d2ddd0fe36d359ff90e21eb2939224bc4fed2d7f5eac6e2bd',
+    'complete .6 package oracle predecessor',
+  );
   const packageInverse = [
     [
       '    private const string HistoricalInternal5CapacityGolden = "QVBSU09MMDEBABAAMC4xLjAtaW50ZXJuYWwuNRcAY3IxLXNvbHVzLWludGVybmFsNS1jYXABP1IPAjtZQx6Kz6YlRPKHYAIAAAABAAAAGTUxTlUrqJ5yw9zWBP1JJAhlzLa6RK8LTLzf2oqnD/wRERERERERERERERERERERERERERERERERERERERERESIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiABEiM0RVZneImaq7zN3u/xAhMkNUZXaHmKm6y9zt/g//7t3Mu6qZiHdmVUQzIhEAVGNygZCrze8BI0VniavN7wgAAAAA/4DAQQp7fQ==";\n    private const string Golden = "QVBSU09MMDEBABAAMC4xLjAtaW50ZXJuYWwuNhcAY3IxLXNvbHVzLWludGVybmFsNS1jYXABP1IPAjtZQx6Kz6YlRPKHYAIAAAABAAAAP9AjZQIgg2cvi6QQLLXv0B8HGVJjSdJEthSKTTmMuToRERERERERERERERERERERERERERERERERERERERERESIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiABEiM0RVZneImaq7zN3u/xAhMkNUZXaHmKm6y9zt/g//7t3Mu6qZiHdmVUQzIhEAVGNygZCrze8BI0VniavN7wgAAAAA/4DAQQp7fQ==";\n    private const string GoldenHash = "eff7a089e14e70990177c651f4973fde5d5d0f34db5d7c54674d6a12fd22816f";\n',
@@ -307,7 +335,7 @@ function applySolus5StateGoldenSuccessor(repository, record) {
       '',
     ],
   ];
-  let capacityBytes = selectedBytes;
+  let capacityBytes = packageBytes;
   for (const [inserted, previous] of packageInverse) {
     const fragment = Buffer.from(inserted);
     const offset = capacityBytes.indexOf(fragment);
@@ -510,7 +538,7 @@ function applyOriginalRuntimePreviewFixtureSuccessor(record) {
     [
       'runtime/tests/ActionHostTrustedProofPayload/TrustedProofPayloadComposition.cs',
       '85ac2893fb1241d869d1282069c04c63b62c643cbb0aaec08ecd3863fd3534b2',
-      '8e0c1361884d8fba10452e3dd519a5fa38c8764eef805fe5aa2d2d71594ee86b',
+      'c4d21f883319146fb18a2c68c1558733148acf66dee5de6e69bad0c752508a2c',
     ],
     [
       'runtime/tests/AgenticPrReview.Runtime.Tests/Host/Action/TrustedProof/TrustedProofArchitectureTests.cs',
@@ -585,8 +613,52 @@ function applySolusFormatRepairFixtureSuccessor(repository, record) {
   record.source_rollforwards.push({ path, original_sha256: previous, current_sha256: current });
 }
 
+function readWideProviderFixtureSuccessors(repository) {
+  return readFixtureRevisions(
+    repository,
+    [
+      [
+        'runtime/tests/SolusProviderAccountingFixture/RuntimeBudgetTests.cs',
+        'b9c446debcfa3a615c9e49523c2a315fd111892f1fea5e650f33450030beb412',
+        '21611f4e4de1caefad0f2cbc77d9ddf3ed5773e30a73381d3a6f1e8162dec325',
+        [
+          [4028, 4028, 42, ''],
+          [4264, 4306, 1479, ''],
+          [
+            18276,
+            19797,
+            122,
+            '        using var limited = F.Bridge(limitHandler, new(100, 100, Cr1DevelopmentProfile.ProviderOutputTokens - 1));\n',
+          ],
+        ],
+      ],
+      [
+        'runtime/tests/SolusProviderAccountingFixture/ProviderBridgeTests.cs',
+        'dd3f663abb08d899eb7bd157ed006ca7b4cabdfc5feb020397756ba5f84b10e4',
+        '7d720fb2b1c8e7dcfe6e7dd73e7f07307e77b6525281baf867bcdb0a657ae764',
+        [
+          [
+            2099,
+            2099,
+            118,
+            '            responseCap: Cr1DevelopmentProfile.WireResponseBytes, timeout: providerTimeout);\n',
+          ],
+          [
+            4860,
+            4885,
+            159,
+            '            responseCap: Cr1DevelopmentProfile.WireResponseBytes, credential: "replacement-synthetic-key", timeout: providerTimeout);\n',
+          ],
+          [8947, 8997, 79, '            using var provider = F.Provider(handler);\n'],
+        ],
+      ],
+    ],
+    new Map(),
+  );
+}
+
 // Keep fixture source proofs reversible across the provider diagnostic adoption.
-function readProviderFixtureSuccessors(repository) {
+function readProviderFixtureSuccessors(repository, successors) {
   const revisions = [
     [
       'runtime/tests/SolusProviderAccountingFixture/RuntimeBudgetTests.cs',
@@ -629,9 +701,14 @@ function readProviderFixtureSuccessors(repository) {
       ],
     ],
   ];
+  return readFixtureRevisions(repository, revisions, successors);
+}
+
+function readFixtureRevisions(repository, revisions, successors) {
   return new Map(
     revisions.map(([path, previous, current, edits]) => {
-      const bytes = pinned(repository, path, current);
+      const bytes = successors.get(path)?.predecessor ?? pinned(repository, path, current);
+      assert.equal(sha(bytes), current, path);
       let predecessor = bytes;
       for (const [, currentStart, currentLength, original] of edits.slice().reverse()) {
         predecessor = Buffer.concat([
@@ -805,12 +882,23 @@ export function verifyR7AssertionSuccessor(repository) {
   applyCr2FixtureSuccessor(record);
   applyH1WorkflowResourceSuccessor(record);
   applySolus5ProjectSuccessor(record);
-  applySolus6ProjectSuccessor(record);
+  applySelectedSolusProjectSuccessor(
+    record,
+    '1dbd29e577b65524b5a006d812769d7b2544bde6057c80c420ca746330436dc4',
+    'dc9c470a3cf1ece2a77043842a89afdb8f7f14f1f06cb6ae5733bb5346054b18',
+  );
+  applySelectedSolusProjectSuccessor(
+    record,
+    'dc9c470a3cf1ece2a77043842a89afdb8f7f14f1f06cb6ae5733bb5346054b18',
+    '549ccd81af089d9cf978354a992ceb6277e6d5869508c1daefdc5975e749d041',
+  );
   const stateGolden = applySolus5StateGoldenSuccessor(repository, record);
   applySolusFormatRepairFixtureSuccessor(repository, record);
-  const providerFixtures = readProviderFixtureSuccessors(repository);
+  const wideFixtures = readWideProviderFixtureSuccessors(repository);
+  const providerFixtures = readProviderFixtureSuccessors(repository, wideFixtures);
   applySolusCapacityFixtureSuccessors(repository, record, providerFixtures);
   applyProviderFixtureSuccessors(record, providerFixtures);
+  applyProviderFixtureSuccessors(record, wideFixtures);
   applyManagedDiagnosticSuccessor(record);
   applyOriginalRuntimePreviewFixtureSuccessor(record);
   for (const row of record.historical_records) pinned(repository, row.path, row.sha256);

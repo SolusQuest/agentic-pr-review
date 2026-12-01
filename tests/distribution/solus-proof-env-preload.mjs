@@ -33,8 +33,8 @@ const assets = {
   packageFolders: { [process.env.RUNNER_TEMP + '/proof/packages']: {} },
   libraries: Object.fromEntries(
     ids.map((id) => [
-      id + '/0.1.0-internal.6',
-      { type: 'package', path: id + '/0.1.0-internal.6', sha512: hash },
+      id + '/0.1.0-internal.7',
+      { type: 'package', path: id + '/0.1.0-internal.7', sha512: hash },
     ]),
   ),
 };
@@ -92,7 +92,7 @@ childProcess.execFileSync = (command, args, options = {}) => {
   if (args[2] === '*.nuspec')
     return (
       '<repository type="git" url="https://github.com/SolusQuest/solus-agent" commit="' +
-      (scenario === 'source-commit' ? '0'.repeat(40) : 'c0368d20ae7332c26a71740250383343cc38df46') +
+      (scenario === 'source-commit' ? '0'.repeat(40) : '616d63d6ed750405dedf7956cedf07fba9c39da9') +
       '" />'
     );
   return Buffer.from('synthetic DLL bytes');

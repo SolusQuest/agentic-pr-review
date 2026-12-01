@@ -30,7 +30,7 @@ internal sealed class ControlledProvider(Corpus corpus, string mode, WireObserva
             Proof.Require(!body.Contains(secret, StringComparison.Ordinal), "v2_wire_no_credentials");
         using var parsed = JsonDocument.Parse(body); var root = parsed.RootElement;
         Proof.Require(root.GetProperty("model").GetString() == "deepseek-flash" &&
-            root.GetProperty("max_tokens").GetInt32() == 1024 && !root.GetProperty("stream").GetBoolean() &&
+            root.GetProperty("max_tokens").GetInt32() == 8192 && !root.GetProperty("stream").GetBoolean() &&
             root.GetProperty("reasoning_effort").GetString() == "high" &&
             root.GetProperty("thinking").GetProperty("type").GetString() == "enabled" &&
             root.GetProperty("tools").GetArrayLength() == 5, "v2_actual_provider_settings");

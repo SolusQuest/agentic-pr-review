@@ -15,7 +15,7 @@ import {
 // Authored report DATA tests only. These rows cannot create an EvaluationSubject
 // or establish actual runtime/package execution; verify.mjs owns that evidence.
 const h = (value: string) => createHash('sha256').update(value).digest('hex');
-const source = { commit: '1'.repeat(40), tree: '2'.repeat(40), version: '0.1.0-internal.6' };
+const source = { commit: '1'.repeat(40), tree: '2'.repeat(40), version: '0.1.0-internal.7' };
 function row(index = 0): any {
   const [id, code, sends, tools] = QUALITY[index];
   const failed = code === 'ExecutionFailed';
@@ -27,7 +27,7 @@ function row(index = 0): any {
   return {
     schema: 'apr-solus-evaluation-case-v1',
     profile: 'cr1-solus-internal4-dev',
-    package_closure_sha256: '3fd02365022083672f8ba4102cb5efd01f0719526349d244b6148a4d398cb93a',
+    package_closure_sha256: 'e56015070fa6bb1a3ba6f1bbc9c4f4ac258ee9485534ef00aada6b3ef8ccbc57',
     host_status: null,
     preparation_failure: null,
     context_rejection: 'None',

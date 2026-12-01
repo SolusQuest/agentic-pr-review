@@ -35,9 +35,11 @@ internal sealed class SolusReviewFacts
             budget.OutputTokens > Math.Min(Cr1DevelopmentProfile.OutputTokenThreshold, Cr1DevelopmentProfile.OutputTokenAllowance)) throw new ArgumentException("APR_SOLUS_REVIEW_POLICY");
         ExecutionId = executionId;
         this.budget = budget;
+        ProviderOutputTokens = Cr1DevelopmentProfile.ProviderOutputForBudget(budget.OutputTokens);
     }
 
     internal Guid ExecutionId { get; }
+    internal int ProviderOutputTokens { get; }
     internal bool MissingCore { get { lock (gate) return missingCore; } }
     internal bool Refused { get { lock (gate) return refused; } }
     internal bool BudgetStopped { get { lock (gate) return budgetStopped; } }
@@ -61,7 +63,7 @@ internal sealed class SolusReviewFacts
             admitted.Add(attempt.PhysicalAttemptId, attempt);
             exposures.Add(attempt.PhysicalAttemptId, exposure);
             attemptOrder.Add(attempt.PhysicalAttemptId);
-            if (missingCore || ExhaustedLocked || budget.OutputTokens - output < Cr1DevelopmentProfile.ProviderOutputTokens)
+            if (missingCore || ExhaustedLocked || budget.OutputTokens - output < ProviderOutputTokens)
             {
                 refused = true;
                 return false;

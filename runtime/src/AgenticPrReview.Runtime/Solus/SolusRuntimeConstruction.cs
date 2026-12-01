@@ -178,6 +178,7 @@ internal sealed class SolusAuthorizedRuntime : IDisposable
         runtime.WriteInt64((long)guarantees);
         foreach (var number in new[] { bounds.MaximumInputs, bounds.MaximumTools, bounds.MaximumToolCalls,
             bounds.MaximumRequestBytes, bounds.MaximumResponseBytes, bounds.MaximumContinuationBytes,
+            bounds.MaximumTextBytes,
             Cr1DevelopmentProfile.RetainedAttempts,
             Cr1DevelopmentProfile.RetainedRecords, Cr1DevelopmentProfile.RetainedBytes,
             Cr1DevelopmentProfile.SettlementGraceSeconds }) runtime.WriteInt64(number);
@@ -215,6 +216,9 @@ internal sealed class SolusAuthorizedRuntime : IDisposable
                 foreach (var key in binding.AllowedErrorKeys) runtime.WriteString(key);
             }
         }
+        if (!SolusReviewCapacity.TrySelect(context.RuntimePolicy.ConfigBytes.AsSpan(), out var capacity))
+            throw new ArgumentException("APR_SOLUS_REVIEW_AUTHORITY");
+        var outputLimit = Cr1DevelopmentProfile.ProviderOutputForBudget(capacity!.Tokens.OutputTokens);
         var options = new LineageBinaryWriter(16 * 1024);
         options.WriteString("apr.solus-provider-configuration.v1");
         options.WriteString(context.RuntimePolicy.ProviderId);
@@ -225,7 +229,7 @@ internal sealed class SolusAuthorizedRuntime : IDisposable
         options.WriteString(context.RuntimePolicy.LimitsSha256);
         foreach (var number in new[] { Cr1DevelopmentProfile.WireRequestBytes,
             Cr1DevelopmentProfile.WireResponseBytes, Cr1DevelopmentProfile.ProviderTimeoutSeconds,
-            Cr1DevelopmentProfile.ProviderOutputTokens }) options.WriteInt64(number);
+            outputLimit, Cr1DevelopmentProfile.ContinuationBytes }) options.WriteInt64(number);
         return new(SolusRestrictedStateFormat.PackageVersion, Cr1DevelopmentProfile.Id,
             SolusRestrictedStateFormat.CompletedCandidateMode, SolusRestrictedStateFormat.Implementation,
             SolusRestrictedStateFormat.ContextFormat, SolusRestrictedStateFormat.ContextCompatibility,

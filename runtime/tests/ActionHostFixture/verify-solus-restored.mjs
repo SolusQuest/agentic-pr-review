@@ -338,11 +338,11 @@ try {
       assert.equal(second.historical_attempts, first.current_attempts);
       assert.equal(second.current_attempts, second.sends);
       assert.equal(second.input_reservation, 32768);
-      assert.equal(second.output_reservation, 1024);
+      assert.equal(second.output_reservation, 8192);
       assert.equal(second.input_tokens, second.sends * 10);
       assert.equal(second.output_tokens, second.sends * 5);
-      assert.ok(second.logical_request_bytes > 0 && second.logical_request_bytes <= 163840);
-      assert.ok(second.logical_response_bytes > 0 && second.logical_response_bytes <= 65536);
+      assert.ok(second.logical_request_bytes > 0 && second.logical_request_bytes <= 262144);
+      assert.ok(second.logical_response_bytes > 0 && second.logical_response_bytes <= 131072);
       assert.ok(second.provider_inputs <= 384);
       assert.ok(second.current_tools > 0);
       assert.ok(second.wire_request_bytes > first.wire_request_bytes);

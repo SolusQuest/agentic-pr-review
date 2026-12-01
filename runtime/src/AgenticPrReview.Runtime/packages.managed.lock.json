@@ -13,45 +13,45 @@
       },
       "SolusAgent.Api": {
         "type": "Direct",
-        "requested": "[0.1.0-internal.6, 0.1.0-internal.6]",
-        "resolved": "0.1.0-internal.6",
-        "contentHash": "92DTA4vCkG5uh/Hsqfd7z6LxzvYcJRy9Q0j4Ru1WDeM5NU6Hm2CeKwGKped6l9RigCxuGCsjENxZ4yGVTdlOtA=="
+        "requested": "[0.1.0-internal.7, 0.1.0-internal.7]",
+        "resolved": "0.1.0-internal.7",
+        "contentHash": "8zlzyF4zgLP+FsoJ3skntJujoJDVQIfZ58MbF6NpKrm0bc3jQK3bFRTCHaS5+VgNE8/hBo86QhGfVEuKvVu/MA=="
       },
       "SolusAgent.Providers.DeepSeek": {
         "type": "Direct",
-        "requested": "[0.1.0-internal.6, 0.1.0-internal.6]",
-        "resolved": "0.1.0-internal.6",
-        "contentHash": "/r6E0NZdfTLQCM9rZAGNo6jBotSLWTwLE8JFYXgUXHbDid61XLJPpu/eYB/fjD+WMgm/TBgE7IRu5teuE+foOA==",
+        "requested": "[0.1.0-internal.7, 0.1.0-internal.7]",
+        "resolved": "0.1.0-internal.7",
+        "contentHash": "An79cRNS1HZbxA2JjnekhwhSukuTJJRFiSA6RfbH5tFQmcjCqtgOa0UaPXq3qr5XylEh+m78GfZ+dvJV91S0jQ==",
         "dependencies": {
-          "SolusAgent.Runtime.Api": "0.1.0-internal.6"
+          "SolusAgent.Runtime.Api": "0.1.0-internal.7"
         }
       },
       "SolusAgent.Runtime": {
         "type": "Direct",
-        "requested": "[0.1.0-internal.6, 0.1.0-internal.6]",
-        "resolved": "0.1.0-internal.6",
-        "contentHash": "kzynhhs4Uw8Bdx4dHDWuZsidcijsPNmc4Vv15nbRxSJu415IVwOG4gm2J+QBjjDNKT6SyMqygT0V6Wy6Rp2k3Q==",
+        "requested": "[0.1.0-internal.7, 0.1.0-internal.7]",
+        "resolved": "0.1.0-internal.7",
+        "contentHash": "3GmbD1SMpi/W4+AmkZMkCVYJSwo0vHYH4K17q19CHdT3S1Srw/QAMiXMqCh0mEkXCdd7MIPysrOcRxDQ2pHpcQ==",
         "dependencies": {
-          "SolusAgent.Api": "0.1.0-internal.6",
-          "SolusAgent.Runtime.Api": "0.1.0-internal.6",
-          "SolusAgent.Tools.Api": "0.1.0-internal.6"
+          "SolusAgent.Api": "0.1.0-internal.7",
+          "SolusAgent.Runtime.Api": "0.1.0-internal.7",
+          "SolusAgent.Tools.Api": "0.1.0-internal.7"
         }
       },
       "SolusAgent.Runtime.Api": {
         "type": "Direct",
-        "requested": "[0.1.0-internal.6, 0.1.0-internal.6]",
-        "resolved": "0.1.0-internal.6",
-        "contentHash": "AHh/tmLPfmwkKBYDOa4b+Qd9MU2Hgz8tOE+BM52Kk4O+4pI40K1NnqZnyTapVHn8Bu5/U9LJ+ocZYgO1+aVkZA==",
+        "requested": "[0.1.0-internal.7, 0.1.0-internal.7]",
+        "resolved": "0.1.0-internal.7",
+        "contentHash": "d0688BzZbjUJ5aYNL1TPJxzFws5e0odljhoZ5zEiF1M2y0WaiDQPdciSvA3k1pwNMhtchJR1gHHHPSRnl6tu/Q==",
         "dependencies": {
-          "SolusAgent.Api": "0.1.0-internal.6",
-          "SolusAgent.Tools.Api": "0.1.0-internal.6"
+          "SolusAgent.Api": "0.1.0-internal.7",
+          "SolusAgent.Tools.Api": "0.1.0-internal.7"
         }
       },
       "SolusAgent.Tools.Api": {
         "type": "Direct",
-        "requested": "[0.1.0-internal.6, 0.1.0-internal.6]",
-        "resolved": "0.1.0-internal.6",
-        "contentHash": "fhiIJMmZt6wOzZUQoIL14y6WoK9mMlFjiDNr4SoXoPC9NVO66AtadYXbK2a7KhA1RHqma4wYLOFnzcmTiuHHjw=="
+        "requested": "[0.1.0-internal.7, 0.1.0-internal.7]",
+        "resolved": "0.1.0-internal.7",
+        "contentHash": "6iMrbQ2uK0Q9Bzi7qQ4Ze+kaChSJEoXuV6BiN1rEerzq1FMbq4/4Q7NkpnpqqKtvyPZtDtPR2uLGf86JiPHhzQ=="
       },
       "Humanizer.Core": {
         "type": "Transitive",

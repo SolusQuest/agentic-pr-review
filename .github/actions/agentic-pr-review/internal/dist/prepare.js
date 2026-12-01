@@ -19175,7 +19175,7 @@ import path6 from "node:path";
 import { createHash } from "node:crypto";
 
 // scripts/release/solus-package-contract.mjs
-var SOLUS_VERSION = "0.1.0-internal.6";
+var SOLUS_VERSION = "0.1.0-internal.7";
 var SOLUS_IDS = Object.freeze([
   "solusagent.api",
   "solusagent.providers.deepseek",
@@ -21067,4 +21067,4 @@ void runCompositePreparation(new URL("../../", import.meta.url), "r7-d0").then((
 }, () => {
   process.exitCode = 1;
 });
-// Action source inventory sha256: d6b83caa0b73566091fd56cf57d3d548e733b19ebb64c98570a1e48da41514f7
+// Action source inventory sha256: e065229a2f4562d067c4a1e37c6ff1416e52fd338006157bddd369c62cde7142

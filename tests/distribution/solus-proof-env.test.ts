@@ -122,7 +122,7 @@ if kind=='embedded-pdb':
  struct.pack_into('<II',dll,296,0x2000,28);struct.pack_into('<I',dll,524,17)
  struct.pack_into('<I',dll,528,8);struct.pack_into('<I',dll,536,600)
  dll[600:608]=b'MPDB\0\0\0\0'
-version='0.1.0-internal.4' if kind=='wrong-version' else '0.1.0-internal.6'
+version='0.1.0-internal.4' if kind=='wrong-version' else '0.1.0-internal.7'
 commit='0'*40 if kind=='wrong-source' else source
 dep='<dependencies><dependency id="SolusAgent.Runtime" version="[0.1.0-internal.4]"/></dependencies>' if kind=='wrong-dependency' else ''
 spec=('<package><metadata><id>SolusAgent.Api</id><version>'+version+'</version>'+

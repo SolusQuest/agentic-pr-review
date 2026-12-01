@@ -98,6 +98,16 @@ public sealed class Cr1DevelopmentProfileTests
         Assert.Equal(64, AgentLimits.RegistryFor(AgentLimitProfile.Output65536)[0].Value);
     }
 
+    [Theory]
+    [InlineData(1023, 1024)]
+    [InlineData(1044, 1024)]
+    [InlineData(16_384, 2048)]
+    [InlineData(32_768, 4096)]
+    [InlineData(65_535, 8191)]
+    [InlineData(65_536, 8192)]
+    public void RequestAndReservationShareTheBoundedGenerationAllowance(long roundAllowance, int expected) =>
+        Assert.Equal(expected, Cr1DevelopmentProfile.ProviderOutputForBudget(roundAllowance));
+
     private static Cr1DevelopmentRefusal Admit(Cr1RetainedInventory saved, Cr1RetainedInventory growth) =>
         Cr1DevelopmentProfile.Admit(Cr1DevelopmentProfile.Id, 6, saved, growth);
 }

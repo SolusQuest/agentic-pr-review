@@ -20,6 +20,7 @@ import {
 import {
   CHECK_MANIFEST_PATH,
   INTERNAL5_QUALIFICATION_SCOPE,
+  INTERNAL7_QUALIFICATION_SCOPE,
   PAIR_LIMITS,
   parseFinalizedPair,
   parseFinalizationRequest,
@@ -106,8 +107,9 @@ export function matchRequest(pair, request) {
     );
 }
 export function exactRunnerFor(pair) {
+  const scope = qualificationScopeFor(pair.payload.identity);
   const exactRunner =
-    qualificationScopeFor(pair.payload.identity) === INTERNAL5_QUALIFICATION_SCOPE;
+    scope === INTERNAL5_QUALIFICATION_SCOPE || scope === INTERNAL7_QUALIFICATION_SCOPE;
   // The binding merge creates T. A later qualifier revision must pin it before
   // admission can download originals or select an installed Action step.
   requireThat(
