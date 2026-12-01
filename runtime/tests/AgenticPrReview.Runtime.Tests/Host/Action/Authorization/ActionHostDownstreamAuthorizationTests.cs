@@ -97,7 +97,7 @@ public sealed class ActionHostDownstreamAuthorizationTests
         { "    steps:\n", "    env:\n      APR_PREPARED_CANDIDATE: untrusted\n    steps:\n" },
         { "      - id: review\n", "      - run: echo injected\n      - id: review\n" },
         { "secrets.DEEPSEEK_API_KEY", "github.token" },
-        { "timeout-minutes: 30", "timeout-minutes: 90" },
+        { "timeout-minutes: 50", "timeout-minutes: 90" },
     };
 
     [Theory]

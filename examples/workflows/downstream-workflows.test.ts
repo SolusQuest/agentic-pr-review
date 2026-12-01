@@ -18,7 +18,7 @@ describe('closed downstream workflow installation alternatives', () => {
       expect(Object.keys(workflow.jobs)).toEqual(['review']);
       const job = workflow.jobs.review;
       expect(job['runs-on']).toBe('ubuntu-24.04');
-      expect(job['timeout-minutes']).toBe(30);
+      expect(job['timeout-minutes']).toBe(50);
       expect(job.permissions).toEqual({
         actions: 'write',
         contents: 'read',
