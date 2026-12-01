@@ -856,7 +856,7 @@ jobs:
           WORKFLOW_HEAD: ${{ github.workflow_sha }}
           QUALIFIER_COMMIT: ${{ inputs.qualifier-commit }}
           QUALIFICATION_PAIR_SHA256: ${{ inputs.qualification-pair-sha256 }}
-          APR_R7_RUNNER_ACTION: 'c4bdb1ccedb0478245647eeb518c7fc6f6b26c18'
+          APR_R7_RUNNER_ACTION: '6e8fc876c5cf28231207db0aa1d5f893757cf249'
           APR_R7_RUNNER_INPUTS: ${{ runner.temp }}/r7-v2-inputs
           APR_R7_RUNNER_ARTIFACTS: ${{ runner.temp }}/r7-v2-artifacts
         run: PATH="$RUNNER_TEMP/r7-v2-gh:$PATH" node tests/distribution/composite-hosted-setup.mjs
@@ -864,7 +864,7 @@ jobs:
         id: r7_runner_valid
         if: ${{ steps.r7_runner_setup.outcome == 'success' }}
         continue-on-error: true
-        uses: SolusQuest/agentic-pr-review/.github/actions/agentic-pr-review@c4bdb1ccedb0478245647eeb518c7fc6f6b26c18
+        uses: SolusQuest/agentic-pr-review/.github/actions/agentic-pr-review@6e8fc876c5cf28231207db0aa1d5f893757cf249
         with:
           pr-number: '344'
         env:
@@ -875,7 +875,7 @@ jobs:
         id: r7_runner_invalid_input
         if: ${{ steps.r7_runner_setup.outcome == 'success' }}
         continue-on-error: true
-        uses: SolusQuest/agentic-pr-review/.github/actions/agentic-pr-review@c4bdb1ccedb0478245647eeb518c7fc6f6b26c18
+        uses: SolusQuest/agentic-pr-review/.github/actions/agentic-pr-review@6e8fc876c5cf28231207db0aa1d5f893757cf249
         with:
           pr-number: '01'
         env:
@@ -886,7 +886,7 @@ jobs:
         id: r7_runner_unbound
         if: ${{ steps.r7_runner_setup.outcome == 'success' }}
         continue-on-error: true
-        uses: SolusQuest/agentic-pr-review/.github/actions/agentic-pr-review@c4bdb1ccedb0478245647eeb518c7fc6f6b26c18
+        uses: SolusQuest/agentic-pr-review/.github/actions/agentic-pr-review@6e8fc876c5cf28231207db0aa1d5f893757cf249
         with:
           pr-number: '344'
         env:
@@ -897,7 +897,7 @@ jobs:
         id: r7_runner_missing_capability
         if: ${{ steps.r7_runner_setup.outcome == 'success' }}
         continue-on-error: true
-        uses: SolusQuest/agentic-pr-review/.github/actions/agentic-pr-review@c4bdb1ccedb0478245647eeb518c7fc6f6b26c18
+        uses: SolusQuest/agentic-pr-review/.github/actions/agentic-pr-review@6e8fc876c5cf28231207db0aa1d5f893757cf249
         with:
           pr-number: '344'
         env:
