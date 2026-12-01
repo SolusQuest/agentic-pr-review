@@ -125,6 +125,70 @@ describe('P5 synthetic immutable promotion, original bytes and tag-last recovery
     expect(outcomes.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT', 'PATCH', 'POST']);
   });
+  test.each(['35', null])(
+    'public preflight stops before any writes with capacity %s',
+    async (remaining) => {
+      const x = await fixture();
+      x.state.publicReadsRemaining = remaining;
+      const diagnostic = await run(x).then(() => 'unexpected success', promotionDiagnostic);
+      expect(diagnostic).toContain(
+        'checkpoint=public_capacity_preflight outcome=not_attempted code=promotion_public_read_capacity_unavailable',
+      );
+      expect(x.state.writes).toHaveLength(0);
+    },
+    30_000,
+  );
+
+  test.each([
+    ['ordinary denial', {}, 'promotion_public_read_http_403'],
+    ['rate limit', { 'x-ratelimit-remaining': '0' }, 'promotion_public_rate_limited'],
+  ])(
+    'public preflight distinguishes %s without exposing response data',
+    async (_, headers, code) => {
+      const x = await fixture();
+      const fetch = globalThis.fetch;
+      vi.stubGlobal('fetch', async (url: string | URL, options?: RequestInit) => {
+        if (
+          new URL(url).pathname.endsWith('/releases') &&
+          !new Headers(options?.headers).has('Authorization')
+        ) {
+          return new Response('PRIVATE-CANARY', { status: 403, headers: headers as HeadersInit });
+        }
+        return fetch(url, options);
+      });
+      const diagnostic = await run(x).then(() => 'unexpected success', promotionDiagnostic);
+      expect(diagnostic).toContain(
+        'checkpoint=public_capacity_preflight outcome=not_attempted code=' + code,
+      );
+      expect(diagnostic).not.toContain('PRIVATE-CANARY');
+      expect(x.state.writes).toHaveLength(0);
+    },
+    30_000,
+  );
+
+  test('published rate limited read honors Retry-After within the visibility window', async () => {
+    const x = await fixture();
+    const fetch = globalThis.fetch;
+    let blocked = false;
+    vi.stubGlobal('fetch', async (url: string | URL, options?: RequestInit) => {
+      if (
+        !blocked &&
+        !x.state.releases[0].draft &&
+        new URL(url).pathname.endsWith('/releases') &&
+        !new Headers(options?.headers).has('Authorization')
+      ) {
+        blocked = true;
+        return new Response(null, { status: 429, headers: { 'retry-after': '7' } });
+      }
+      return fetch(url, options);
+    });
+    const wait = vi.fn(async () => {});
+    await expect(
+      promoteCandidate(x.input, { ...x.env }, { transport: x.transport, waitForPublicRead: wait }),
+    ).resolves.toHaveProperty('releaseId', '801');
+    expect(wait.mock.calls).toEqual([[7000]]);
+    expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT', 'PATCH', 'POST']);
+  }, 30_000);
   test('one original owner waits for the public release and asset before creating the tag', async () => {
     const x = await fixture();
     const fetch = globalThis.fetch;
@@ -134,7 +198,7 @@ describe('P5 synthetic immutable promotion, original bytes and tag-last recovery
     vi.stubGlobal('fetch', async (url: string | URL, options?: RequestInit) => {
       const path = new URL(url).pathname;
       if (!new Headers(options?.headers).has('Authorization')) {
-        if (listMissing && path.endsWith('/releases')) {
+        if (listMissing && !x.state.releases[0].draft && path.endsWith('/releases')) {
           listMissing = false;
           return Response.json([]);
         }

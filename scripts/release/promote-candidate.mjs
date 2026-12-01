@@ -57,6 +57,15 @@ const diagnosticCodes = new Set([
   'promotion_pagination_incomplete',
   'promotion_asset_record_drift',
   'promotion_public_read_unavailable',
+  'promotion_public_rate_limited',
+  'promotion_public_read_capacity_unavailable',
+  'promotion_public_read_http_400',
+  'promotion_public_read_http_401',
+  'promotion_public_read_http_403',
+  'promotion_public_read_http_409',
+  'promotion_public_read_http_422',
+  'promotion_public_read_http_5xx',
+  'promotion_public_read_http_other',
   'promotion_public_bytes_drift',
   'promotion_public_asset_drift',
   'promotion_public_repository_denied',
@@ -292,6 +301,19 @@ async function nativeReleaseProof(tag, archivePath, scratch, env) {
   await gh(['release', 'verify', tag, '--repo', REPOSITORY]);
   await gh(['release', 'verify-asset', tag, archivePath, '--repo', REPOSITORY]);
 }
+const PUBLIC_READ_RETRIES = 5;
+
+async function verifyPublicRepository(read) {
+  const repository = await read();
+  requireThat(
+    repository?.full_name === REPOSITORY &&
+      decimal(repository.id) === REPOSITORY_ID &&
+      repository.private === false &&
+      repository.visibility === 'public',
+    'promotion_public_repository_denied',
+  );
+}
+
 async function publicProof(input, r, evidence, publicHttp, output, env, until, progress, wait) {
   // A short shared budget applies only to public visibility reads.
   const visibilityEnd = Math.min(until, Date.now() + 60_000);
@@ -304,13 +326,16 @@ async function publicProof(input, r, evidence, publicHttp, output, env, until, p
         fresh(until);
         return result;
       } catch (error) {
-        const pause = 1_000 * 2 ** retries;
+        const pause = Math.max(
+          1_000 * 2 ** retries,
+          error instanceof PromotionPublicReadUnavailable ? error.minimumDelayMs : 0,
+        );
         if (
           !(
             error instanceof PromotionPublicReadUnavailable ||
             error?.message === 'stage_release_missing'
           ) ||
-          retries >= 5 ||
+          retries >= PUBLIC_READ_RETRIES ||
           Date.now() + pause >= visibilityEnd
         )
           throw error;
@@ -320,14 +345,7 @@ async function publicProof(input, r, evidence, publicHttp, output, env, until, p
     }
   };
   progress.checkpoint = 'public_release_readback';
-  const repository = await observe(() => publicHttp.get(ROOT));
-  requireThat(
-    repository?.full_name === REPOSITORY &&
-      decimal(repository.id) === REPOSITORY_ID &&
-      repository.private === false &&
-      repository.visibility === 'public',
-    'promotion_public_repository_denied',
-  );
+  await verifyPublicRepository(() => observe(() => publicHttp.get(ROOT)));
   const state = await observe(() =>
     releaseState(publicHttp, evidence.descriptor, evidence.state.id, 'public'),
   );
@@ -485,6 +503,20 @@ async function performPromotion(input, env, adapters, progress) {
       env.RUNNER_TEMP && (await lstat(env.RUNNER_TEMP)).isDirectory(),
       'promotion_claim_denied',
     );
+    progress.checkpoint = 'public_capacity_preflight';
+    await verifyPublicRepository(() => publicHttp.get(ROOT));
+    const publishedReleases = await publicHttp.list(ROOT + '/releases');
+    // Reserve complete release-state reads, including the new release and the
+    // cost of restarting an interrupted read. The asset census fits in one page.
+    const releasePages = Math.floor((publishedReleases.length + 1) / 100) + 1;
+    const releaseStateReads = releasePages + 2;
+    const requiredReads =
+      1 + (2 + PUBLIC_READ_RETRIES) * releaseStateReads + r.stagedRecord.assets.length;
+    requireThat(
+      publicHttp.publicReadsRemaining() >= requiredReads,
+      'promotion_public_read_capacity_unavailable',
+    );
+    fresh(until);
     progress.checkpoint = 'intent_claim';
     const bytes = Buffer.from(canonicalJson(expected));
     await durableFile(join(env.RUNNER_TEMP, name + '.claim'), bytes);

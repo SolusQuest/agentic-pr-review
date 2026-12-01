@@ -6,8 +6,9 @@ const ROOT = `/repos/${REPOSITORY}`;
 const writeFailures = new WeakMap();
 
 export class PromotionPublicReadUnavailable extends Error {
-  constructor() {
-    super('promotion_public_read_unavailable');
+  constructor(code = 'promotion_public_read_unavailable', minimumDelayMs = 0) {
+    super(code);
+    this.minimumDelayMs = minimumDelayMs;
   }
 }
 
@@ -15,19 +16,27 @@ export function promotionWriteOutcome(error) {
   return writeFailures.get(error) ?? 'response_unknown';
 }
 
+function statusBucket(status) {
+  const known = [400, 401, 403, 404, 409, 422, 429];
+  return known.includes(status)
+    ? `http_${status}`
+    : status >= 500 && status <= 599
+      ? 'http_5xx'
+      : 'http_other';
+}
+
 function writeRefusal(status) {
   const error = new Error('promotion_write_unknown');
-  const known = [400, 401, 403, 404, 409, 422, 429];
-  writeFailures.set(
-    error,
-    known.includes(status)
-      ? `http_${status}`
-      : status >= 500 && status <= 599
-        ? 'http_5xx'
-        : 'http_other',
-  );
+  writeFailures.set(error, statusBucket(status));
   return error;
 }
+
+function nonnegativeInteger(value) {
+  return /^(0|[1-9][0-9]*)$/.test(value ?? '') && Number.isSafeInteger(Number(value))
+    ? Number(value)
+    : null;
+}
+
 // Role-specific fixed routes. No transport retries, arbitrary URLs, settings writes,
 // release creation, upload, delete, ref update or credential-bearing redirects.
 export function promotionHttp(token, role) {
@@ -37,6 +46,7 @@ export function promotionHttp(token, role) {
     'promotion_transport_denied',
   );
   const end = Date.now() + 20 * 60 * 1000;
+  let publicReadsRemaining = null;
   function allowed(method, path) {
     if (role === 'protection')
       return (
@@ -81,10 +91,29 @@ export function promotionHttp(token, role) {
     }
   }
   async function classifyPublicRead(response) {
-    if (role === 'public' && [404, 408, 429, 500, 502, 503, 504].includes(response.status)) {
-      await response.body?.cancel().catch(() => {});
+    if (role !== 'public' || response.status === 200) return;
+    await response.body?.cancel().catch(() => {});
+    const remaining = nonnegativeInteger(response.headers.get('x-ratelimit-remaining'));
+    const retryAfter = nonnegativeInteger(response.headers.get('retry-after'));
+    const reset = nonnegativeInteger(response.headers.get('x-ratelimit-reset'));
+    if (
+      response.status === 429 ||
+      (response.status === 403 && (remaining === 0 || retryAfter !== null))
+    ) {
+      const minimumDelayMs = Math.max(
+        retryAfter === null ? 0 : retryAfter * 1000,
+        remaining !== 0 || reset === null ? 0 : reset * 1000 - Date.now(),
+      );
+      // Without a usable server timing hint, GitHub requires a wait of at least a minute.
+      throw new PromotionPublicReadUnavailable(
+        'promotion_public_rate_limited',
+        minimumDelayMs > 0 ? minimumDelayMs : 60_000,
+      );
+    }
+    if ([404, 408, 500, 502, 503, 504].includes(response.status)) {
       throw new PromotionPublicReadUnavailable();
     }
+    throw new Error('promotion_public_read_' + statusBucket(response.status));
   }
   async function bytes(response, cap) {
     requireThat(response.body, 'promotion_response_invalid');
@@ -104,6 +133,9 @@ export function promotionHttp(token, role) {
   async function get(path, absent = false) {
     const response = await request('GET', path);
     if (absent && response.status === 404) return null;
+    if (role === 'public') {
+      publicReadsRemaining = nonnegativeInteger(response.headers.get('x-ratelimit-remaining'));
+    }
     await classifyPublicRead(response);
     requireThat(response.status === 200, 'promotion_read_denied');
     try {
@@ -192,6 +224,7 @@ export function promotionHttp(token, role) {
   return {
     get,
     list,
+    publicReadsRemaining: () => publicReadsRemaining,
     patch: (p, b) => write('PATCH', p, b),
     post: (p, b) => write('POST', p, b),
     assetBytes,
