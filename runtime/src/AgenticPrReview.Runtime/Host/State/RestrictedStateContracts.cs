@@ -409,10 +409,10 @@ internal static class SolusRestrictedStateFormat
 {
     internal const string Magic = "APRSOL01";
     internal const ushort Version = 1;
-    internal const string PackageVersion = "0.1.0-internal.5";
+    internal const string PackageVersion = "0.1.0-internal.6";
     internal const string Profile = Cr1DevelopmentProfile.Id;
     internal const string PackageClosureSha256 =
-        "1935314e552ba89e72c3dcd604fd49240865ccb6ba44af0b4cbcdfda8aa70ffc";
+        "3fd02365022083672f8ba4102cb5efd01f0719526349d244b6148a4d398cb93a";
     internal const string RecordDomain = "apr.solus-state.cr1";
     internal const int MaximumPayloadBytes = Cr1DevelopmentProfile.RetainedBytes;
     internal const byte CompletedCandidateMode = 1;

@@ -268,6 +268,21 @@ function applySolus5ProjectSuccessor(record) {
   record.source_rollforwards.push({ path, original_sha256: previous, current_sha256: current });
 }
 
+// Bind the exact selected .6 project while preserving the prior package successor.
+function applySolus6ProjectSuccessor(record) {
+  const path = 'runtime/src/AgenticPrReview.Runtime/AgenticPrReview.Runtime.csproj';
+  const previous = '1dbd29e577b65524b5a006d812769d7b2544bde6057c80c420ca746330436dc4';
+  const current = 'dc9c470a3cf1ece2a77043842a89afdb8f7f14f1f06cb6ae5733bb5346054b18';
+  const source = record.current_sources.find((row) => row.path === path);
+  assert.equal(source.sha256, previous, path);
+  source.sha256 = current;
+  for (const row of record.source_rollforwards.filter((row) => row.path === path)) {
+    assert.equal(row.current_sha256, previous, path);
+    row.current_sha256 = current;
+  }
+  record.source_rollforwards.push({ path, original_sha256: previous, current_sha256: current });
+}
+
 // Preserve the entire original .4 test source and every mapped assertion body.
 // Current .5 oracle constants and the extra old-.4 refusal are explicit successors,
 // not permission to rewrite frozen ownership records or historical bytes.
@@ -280,7 +295,33 @@ function applySolus5StateGoldenSuccessor(repository, record) {
   const repaired = '75544ac6e9e0e51426c0d264f38adb5b42030b73f8e8533bdb1e982e0e95a5a3';
   const replay = '80800e6dea400a144810b3cd98563690cf807e350b634801d6fec8dd7394e699';
   const capacity = '7ac68dc641dff73f852a52d7b8de6977a96355a65546f95fdc157b40a82933a9';
-  const capacityBytes = pinned(repository, path, capacity);
+  const selected = '564c0eb8d6559e1d2ddd0fe36d359ff90e21eb2939224bc4fed2d7f5eac6e2bd';
+  const selectedBytes = pinned(repository, path, selected);
+  const packageInverse = [
+    [
+      '    private const string HistoricalInternal5CapacityGolden = "QVBSU09MMDEBABAAMC4xLjAtaW50ZXJuYWwuNRcAY3IxLXNvbHVzLWludGVybmFsNS1jYXABP1IPAjtZQx6Kz6YlRPKHYAIAAAABAAAAGTUxTlUrqJ5yw9zWBP1JJAhlzLa6RK8LTLzf2oqnD/wRERERERERERERERERERERERERERERERERERERERERESIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiABEiM0RVZneImaq7zN3u/xAhMkNUZXaHmKm6y9zt/g//7t3Mu6qZiHdmVUQzIhEAVGNygZCrze8BI0VniavN7wgAAAAA/4DAQQp7fQ==";\n    private const string Golden = "QVBSU09MMDEBABAAMC4xLjAtaW50ZXJuYWwuNhcAY3IxLXNvbHVzLWludGVybmFsNS1jYXABP1IPAjtZQx6Kz6YlRPKHYAIAAAABAAAAP9AjZQIgg2cvi6QQLLXv0B8HGVJjSdJEthSKTTmMuToRERERERERERERERERERERERERERERERERERERERERESIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiABEiM0RVZneImaq7zN3u/xAhMkNUZXaHmKm6y9zt/g//7t3Mu6qZiHdmVUQzIhEAVGNygZCrze8BI0VniavN7wgAAAAA/4DAQQp7fQ==";\n    private const string GoldenHash = "eff7a089e14e70990177c651f4973fde5d5d0f34db5d7c54674d6a12fd22816f";\n',
+      '    private const string Golden = "QVBSU09MMDEBABAAMC4xLjAtaW50ZXJuYWwuNRcAY3IxLXNvbHVzLWludGVybmFsNS1jYXABP1IPAjtZQx6Kz6YlRPKHYAIAAAABAAAAGTUxTlUrqJ5yw9zWBP1JJAhlzLa6RK8LTLzf2oqnD/wRERERERERERERERERERERERERERERERERERERERERESIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiABEiM0RVZneImaq7zN3u/xAhMkNUZXaHmKm6y9zt/g//7t3Mu6qZiHdmVUQzIhEAVGNygZCrze8BI0VniavN7wgAAAAA/4DAQQp7fQ==";\n    private const string GoldenHash = "de8834a5f3b62dd62523ec6cd8150a01691d88a62cd6b12c23e68cf4d7197004";\n',
+    ],
+    [
+      '    [Fact]\n    public void HistoricalInternal5CapacityRecordCannotSelectTheCurrentReader()\n    {\n        var literal = Convert.FromBase64String(HistoricalInternal5CapacityGolden);\n        Assert.False(SolusRestrictedStateSnapshotCodec.TryRead(literal, Compatibility(), out var read, out var failure));\n        Assert.Null(read);\n        Assert.Equal(SolusRestrictedStateFailure.Incompatible, failure);\n    }\n\n',
+      '',
+    ],
+  ];
+  let capacityBytes = selectedBytes;
+  for (const [inserted, previous] of packageInverse) {
+    const fragment = Buffer.from(inserted);
+    const offset = capacityBytes.indexOf(fragment);
+    assert.ok(
+      offset >= 0 && capacityBytes.indexOf(fragment, offset + 1) < 0,
+      'unique exact package oracle inverse',
+    );
+    capacityBytes = Buffer.concat([
+      capacityBytes.subarray(0, offset),
+      Buffer.from(previous),
+      capacityBytes.subarray(offset + fragment.length),
+    ]);
+  }
+  assert.equal(sha(capacityBytes), capacity, 'complete .5 package oracle predecessor');
   let replayBytes = capacityBytes;
   const capacityInverse = [
     [
@@ -410,20 +451,20 @@ function applySolus5StateGoldenSuccessor(repository, record) {
   assert.equal(sha(predecessor), original, 'complete .4 state oracle predecessor');
   const source = record.current_sources.find((row) => row.path === path);
   assert.equal(source.sha256, original);
-  source.sha256 = capacity;
+  source.sha256 = selected;
   for (const row of [...record.current_owners, ...record.code_owners].filter(
     (row) => row.source === path,
   )) {
     assert.equal(row.source_sha256, original);
     const body = predecessor.subarray(row.utf8_start, row.utf8_start + row.utf8_length);
     assert.equal(sha(body), row.body_sha256);
-    const offset = capacityBytes.indexOf(body);
-    assert.ok(offset >= 0 && capacityBytes.indexOf(body, offset + 1) < 0, row.method);
-    row.source_sha256 = capacity;
+    const offset = selectedBytes.indexOf(body);
+    assert.ok(offset >= 0 && selectedBytes.indexOf(body, offset + 1) < 0, row.method);
+    row.source_sha256 = selected;
     row.utf8_start = offset;
   }
-  record.source_rollforwards.push({ path, original_sha256: original, current_sha256: capacity });
-  return { path, original, current: capacity, predecessor, bytes: capacityBytes };
+  record.source_rollforwards.push({ path, original_sha256: original, current_sha256: selected });
+  return { path, original, current: selected, predecessor, bytes: selectedBytes };
 }
 
 // Roll forward the exact current Host diagnostic sources. Frozen
@@ -544,8 +585,103 @@ function applySolusFormatRepairFixtureSuccessor(repository, record) {
   record.source_rollforwards.push({ path, original_sha256: previous, current_sha256: current });
 }
 
+// Keep fixture source proofs reversible across the provider diagnostic adoption.
+function readProviderFixtureSuccessors(repository) {
+  const revisions = [
+    [
+      'runtime/tests/SolusProviderAccountingFixture/RuntimeBudgetTests.cs',
+      '71b1343cab103317617013f4a82c2c15bb5107a6171c31eb5947ddd71322988e',
+      'b9c446debcfa3a615c9e49523c2a315fd111892f1fea5e650f33450030beb412',
+      [
+        [
+          18276,
+          18276,
+          356,
+          '        using var limited = F.Bridge(limitHandler);\n        var data = Enumerable.Range(0, 16).Select(_ => new AgentInput(AgentInputSource.Repository, new(\'x\', 4096))).ToArray();\n        var limit = await F.Run(limited, data: data);\n        F.Check(limit.Termination == ActionHostTerminationReason.ResourceLimit && !limit.EligibleForProductValidation && limitHandler.Sends == 0, "runtime_resource_limit");\n',
+        ],
+      ],
+    ],
+    [
+      'runtime/tests/SolusProviderAccountingFixture/ProviderBridgeTests.cs',
+      '15c409e78b17c898dc7bfffdac9d2886e15b56bbfbbd294c3b734d9f1d3ec6bc',
+      'dd3f663abb08d899eb7bd157ed006ca7b4cabdfc5feb020397756ba5f84b10e4',
+      [
+        [61, 61, 37, ''],
+        [1863, 1900, 292, '        using var provider = F.Provider(handler);\n'],
+        [
+          4478,
+          4757,
+          237,
+          '        using var fresh = F.Provider(freshHandler, credential: "replacement-synthetic-key");\n',
+        ],
+        [
+          8298,
+          8721,
+          226,
+          "            using var handler = new ControlledHandler((_, _) => Task.FromResult(F.Http(F.Response(F.Usage(), reasoning: new('r', exact ? 2047 : 2048)))));\n",
+        ],
+        [
+          8625,
+          9119,
+          156,
+          '            F.Check(exact ? result.Response?.Continuation?.ByteCount == 2048 : result.Error == ProviderError.LimitExceeded, "continuation_byte_boundary");\n',
+        ],
+      ],
+    ],
+  ];
+  return new Map(
+    revisions.map(([path, previous, current, edits]) => {
+      const bytes = pinned(repository, path, current);
+      let predecessor = bytes;
+      for (const [, currentStart, currentLength, original] of edits.slice().reverse()) {
+        predecessor = Buffer.concat([
+          predecessor.subarray(0, currentStart),
+          Buffer.from(original),
+          predecessor.subarray(currentStart + currentLength),
+        ]);
+      }
+      assert.equal(sha(predecessor), previous, path);
+      return [path, { previous, current, predecessor, bytes, edits }];
+    }),
+  );
+}
+
+function applyProviderFixtureSuccessors(record, revisions) {
+  for (const [path, { previous, current, predecessor, bytes, edits }] of revisions) {
+    const source = record.current_sources.find((row) => row.path === path);
+    assert.equal(source.sha256, previous, path);
+    source.sha256 = current;
+    const offset = (original) => {
+      let delta = 0;
+      for (const [start, , length, removed] of edits) {
+        const end = start + Buffer.byteLength(removed);
+        assert.ok(original <= start || original >= end, path);
+        if (end <= original) delta += length - Buffer.byteLength(removed);
+      }
+      return original + delta;
+    };
+    for (const row of [...record.current_owners, ...record.code_owners].filter(
+      (entry) => entry.source === path,
+    )) {
+      assert.equal(row.source_sha256, previous, row.method);
+      const end = row.utf8_start + row.utf8_length;
+      assert.equal(sha(predecessor.subarray(row.utf8_start, end)), row.body_sha256, row.method);
+      const start = offset(row.utf8_start);
+      row.utf8_length = offset(end) - start;
+      row.utf8_start = start;
+      row.source_sha256 = current;
+      row.body_sha256 = sha(bytes.subarray(start, start + row.utf8_length));
+    }
+    for (const row of record.source_rollforwards.filter((entry) => entry.path === path)) {
+      assert.equal(row.current_sha256, previous, path);
+      row.current_sha256 = current;
+    }
+    record.source_rollforwards.push({ path, original_sha256: previous, current_sha256: current });
+  }
+}
+
 // These fixtures keep each previous assertion identity and advance only the reviewed numeric boundaries.
-function applySolusCapacityFixtureSuccessors(repository, record) {
+function applySolusCapacityFixtureSuccessors(repository, record, providerFixtures) {
   const successors = [
     [
       'runtime/tests/SolusProviderAccountingFixture/RuntimeBudgetTests.cs',
@@ -592,7 +728,8 @@ function applySolusCapacityFixtureSuccessors(repository, record) {
     oldBody,
     currentBody,
   ] of successors) {
-    const bytes = pinned(repository, path, current);
+    const bytes = providerFixtures.get(path)?.predecessor ?? pinned(repository, path, current);
+    assert.equal(sha(bytes), current, path);
     const source = record.current_sources.find((row) => row.path === path);
     assert.equal(source.sha256, previous, path);
     source.sha256 = current;
@@ -668,9 +805,12 @@ export function verifyR7AssertionSuccessor(repository) {
   applyCr2FixtureSuccessor(record);
   applyH1WorkflowResourceSuccessor(record);
   applySolus5ProjectSuccessor(record);
+  applySolus6ProjectSuccessor(record);
   const stateGolden = applySolus5StateGoldenSuccessor(repository, record);
   applySolusFormatRepairFixtureSuccessor(repository, record);
-  applySolusCapacityFixtureSuccessors(repository, record);
+  const providerFixtures = readProviderFixtureSuccessors(repository);
+  applySolusCapacityFixtureSuccessors(repository, record, providerFixtures);
+  applyProviderFixtureSuccessors(record, providerFixtures);
   applyManagedDiagnosticSuccessor(record);
   applyOriginalRuntimePreviewFixtureSuccessor(record);
   for (const row of record.historical_records) pinned(repository, row.path, row.sha256);

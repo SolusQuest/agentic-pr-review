@@ -156,7 +156,7 @@ export function verifyCase(row, source, mode, id) {
   assert.equal(row.profile, 'cr1-solus-internal4-dev');
   assert.equal(
     row.package_closure_sha256,
-    '1935314e552ba89e72c3dcd604fd49240865ccb6ba44af0b4cbcdfda8aa70ffc',
+    '3fd02365022083672f8ba4102cb5efd01f0719526349d244b6148a4d398cb93a',
   );
   assert.equal(row.context_format, 2);
   assert.equal(row.context_compatibility, 1);

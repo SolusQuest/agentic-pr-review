@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using AgenticPrReview.Runtime.Agent;
 using AgenticPrReview.Runtime.Execution.Solus;
 using SolusAgent.Providers.DeepSeek;
 using SolusAgent.Runtime.Api.Providers;
@@ -32,7 +33,9 @@ static class ProviderBridgeTests
     private static async Task ContinuationAndPersistence()
     {
         using var handler = new ControlledHandler((_, _) => Task.FromResult(F.Http(F.Response(F.Usage()))));
-        using var provider = F.Provider(handler);
+        var providerTimeout = TimeSpan.FromSeconds(Cr1DevelopmentProfile.ProviderTimeoutSeconds);
+        using var provider = F.Provider(handler, requestCap: Cr1DevelopmentProfile.WireRequestBytes,
+            responseCap: Cr1DevelopmentProfile.WireResponseBytes, timeout: providerTimeout);
         var execution = Guid.NewGuid();
         var firstRequest = F.Request(execution, bounds: SolusReviewBridge.Bounds());
         var first = await provider.ExchangeAsync(firstRequest);
@@ -60,7 +63,8 @@ static class ProviderBridgeTests
         var bytes = state.CopyRestrictedPayload(); bytes[^1] ^= 1;
         F.Check(!provider.AdmitContext(binding, new(state.Scope, state.Origin, state.FormatVersion, bytes)), "changed_witness");
         using var freshHandler = new ControlledHandler((_, _) => throw new ProofFailure("unexpected_import_send"));
-        using var fresh = F.Provider(freshHandler, credential: "replacement-synthetic-key");
+        using var fresh = F.Provider(freshHandler, requestCap: Cr1DevelopmentProfile.WireRequestBytes,
+            responseCap: Cr1DevelopmentProfile.WireResponseBytes, credential: "replacement-synthetic-key", timeout: providerTimeout);
         F.Check(fresh.AdmitContext(binding, state) && freshHandler.Sends == 0, "fresh_credential_not_state");
         using var forwardingHandler = new ControlledHandler((_, _) => throw new ProofFailure("unexpected_forwarding_import_send"));
         using var forwarding = new SolusDeepSeekAdapter(AgenticPrReview.Runtime.Execution.DeepSeek.DeepSeekCredential.Create(F.Credential),
@@ -113,10 +117,11 @@ static class ProviderBridgeTests
         }
         foreach (var exact in new[] { true, false })
         {
-            using var handler = new ControlledHandler((_, _) => Task.FromResult(F.Http(F.Response(F.Usage(), reasoning: new('r', exact ? 2047 : 2048)))));
+            var limit = Cr1DevelopmentProfile.ContinuationBytes;
+            using var handler = new ControlledHandler((_, _) => Task.FromResult(F.Http(F.Response(F.Usage(), reasoning: new('r', exact ? limit - 1 : limit)))));
             using var provider = F.Provider(handler);
             var result = await provider.ExchangeAsync(F.Request(Guid.NewGuid(), bounds: SolusReviewBridge.Bounds()));
-            F.Check(exact ? result.Response?.Continuation?.ByteCount == 2048 : result.Error == ProviderError.LimitExceeded, "continuation_byte_boundary");
+            F.Check(exact ? result.Response?.Continuation?.ByteCount == limit : result.Error == ProviderError.LimitExceeded, "continuation_byte_boundary");
         }
     }
 

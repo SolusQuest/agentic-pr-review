@@ -256,10 +256,10 @@ static class RuntimeBudgetTests
         using var denied = F.Bridge(denyHandler, hooks: denyHooks);
         F.Check(!(await F.Run(denied)).EligibleForProductValidation && denyHandler.Sends == 0 && denyHooks.Before == 1, "no_permission_strengthening");
         using var limitHandler = new ControlledHandler((_, _) => throw new ProofFailure("logical_limit_send"));
-        using var limited = F.Bridge(limitHandler);
-        var data = Enumerable.Range(0, 16).Select(_ => new AgentInput(AgentInputSource.Repository, new('x', 4096))).ToArray();
-        var limit = await F.Run(limited, data: data);
-        F.Check(limit.Termination == ActionHostTerminationReason.ResourceLimit && !limit.EligibleForProductValidation && limitHandler.Sends == 0, "runtime_resource_limit");
+        using var limited = F.Bridge(limitHandler, new(100, 100, Cr1DevelopmentProfile.ProviderOutputTokens - 1));
+        var limit = await F.Run(limited);
+        F.Check(limit.Termination == ActionHostTerminationReason.TokenLimit && !limit.EligibleForProductValidation &&
+            limitHandler.Sends == 0, "insufficient_output_reservation_no_send");
         using var reusedHandler = new ControlledHandler((_, _) => Task.FromResult(F.Http(F.Response(F.Usage()))));
         using var reused = F.Bridge(reusedHandler);
         await F.Run(reused);

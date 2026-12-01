@@ -328,13 +328,36 @@ internal enum ActionHostProviderLimitKind
     Unknown, ResponseDeclaredBodyBytes, ResponseStreamBodyBytes, ResponseToolCallCount, ResponseTextBytes, ResponseIdentifierBytes, ToolNameBytes, ToolArgumentBytes, ReasoningFrameBytes, ConstructionToolCallCount, ConstructionResponseBytes, RequestToolCallCount, RequestResponseBytes, ResponseReplayFrameBytes,
 }
 
+internal enum ActionHostProviderResponseRejection
+{
+    Unknown,
+    BodyLength,
+    MediaType,
+    BodySyntax,
+    Usage,
+    Envelope,
+    ModelIdentity,
+    Choices,
+    FinishLength,
+    FinishContentFilter,
+    FinishInsufficientSystemResource,
+    FinishAborted,
+    FinishUnsupported,
+    Message,
+    ToolCall,
+    FinishPayloadMismatch,
+    ResponseAdmission,
+}
+
 internal sealed class ActionHostAttemptDiagnostic
 {
     private ActionHostAttemptDiagnostic(int ordinal, bool? invoked, ActionHostRuntimeDiagnosticValue outcome,
-        ActionHostRuntimeDiagnosticValue error, ActionHostRuntimeDiagnosticValue exposure, ActionHostRuntimeDiagnosticValue stop, bool? usageKnown, ActionHostProviderLimitKind limitKind)
+        ActionHostRuntimeDiagnosticValue error, ActionHostRuntimeDiagnosticValue exposure, ActionHostRuntimeDiagnosticValue stop, bool? usageKnown, ActionHostProviderLimitKind limitKind,
+        ActionHostProviderResponseRejection responseRejection)
     {
         Ordinal = ordinal; ProviderInvoked = invoked; Outcome = outcome; Error = error;
         Exposure = exposure; Stop = stop; CoreUsageKnown = usageKnown; LimitKind = limitKind;
+        ResponseRejection = responseRejection;
     }
     internal int Ordinal { get; }
     internal bool? ProviderInvoked { get; }
@@ -344,13 +367,18 @@ internal sealed class ActionHostAttemptDiagnostic
     internal ActionHostRuntimeDiagnosticValue Stop { get; }
     internal bool? CoreUsageKnown { get; }
     internal ActionHostProviderLimitKind LimitKind { get; }
+    internal ActionHostProviderResponseRejection ResponseRejection { get; }
 
     internal static bool TryCreate(int ordinal, bool? invoked, ActionHostRuntimeDiagnosticValue outcome,
         ActionHostRuntimeDiagnosticValue error, ActionHostRuntimeDiagnosticValue exposure, ActionHostRuntimeDiagnosticValue stop, bool? usageKnown, out ActionHostAttemptDiagnostic? value,
-        ActionHostProviderLimitKind limitKind = ActionHostProviderLimitKind.Unknown)
+        ActionHostProviderLimitKind limitKind = ActionHostProviderLimitKind.Unknown,
+        ActionHostProviderResponseRejection responseRejection = ActionHostProviderResponseRejection.Unknown)
     {
         value = null;
-        if (!Enum.IsDefined(limitKind) ||
+        if (!Enum.IsDefined(limitKind) || !Enum.IsDefined(responseRejection) ||
+            (responseRejection != ActionHostProviderResponseRejection.Unknown &&
+                (invoked != true || outcome != ActionHostRuntimeDiagnosticValue.Rejected ||
+                    error != ActionHostRuntimeDiagnosticValue.InvalidResponse)) ||
             (limitKind != ActionHostProviderLimitKind.Unknown && error != ActionHostRuntimeDiagnosticValue.LimitExceeded) ||
             ordinal is < 1 or > Cr1DevelopmentProfile.PhysicalAttempts ||
             outcome is not (ActionHostRuntimeDiagnosticValue.Unknown or ActionHostRuntimeDiagnosticValue.Succeeded or ActionHostRuntimeDiagnosticValue.Rejected or ActionHostRuntimeDiagnosticValue.Cancelled or ActionHostRuntimeDiagnosticValue.Failed) ||
@@ -358,14 +386,35 @@ internal sealed class ActionHostAttemptDiagnostic
             exposure is not (ActionHostRuntimeDiagnosticValue.Unknown or ActionHostRuntimeDiagnosticValue.NotDispatched or ActionHostRuntimeDiagnosticValue.Dispatched) ||
             stop is not (ActionHostRuntimeDiagnosticValue.Unknown or ActionHostRuntimeDiagnosticValue.None or ActionHostRuntimeDiagnosticValue.UnsupportedCapability or ActionHostRuntimeDiagnosticValue.MissingHooks or ActionHostRuntimeDiagnosticValue.InvalidAssociation or ActionHostRuntimeDiagnosticValue.ResourceLimit or ActionHostRuntimeDiagnosticValue.Cancelled or ActionHostRuntimeDiagnosticValue.ExposureDenied or ActionHostRuntimeDiagnosticValue.ExposureMissing or ActionHostRuntimeDiagnosticValue.ExposureFailed or ActionHostRuntimeDiagnosticValue.ExposureUnknown or ActionHostRuntimeDiagnosticValue.ExposureMismatch or ActionHostRuntimeDiagnosticValue.DurableAcknowledgementRequired or ActionHostRuntimeDiagnosticValue.SettlementMissing or ActionHostRuntimeDiagnosticValue.SettlementFailed or ActionHostRuntimeDiagnosticValue.SettlementUnknown or ActionHostRuntimeDiagnosticValue.SettlementMismatch or ActionHostRuntimeDiagnosticValue.HostStopped or ActionHostRuntimeDiagnosticValue.DurationLimit) ||
             (exposure == ActionHostRuntimeDiagnosticValue.Dispatched && invoked == false)) return false;
-        value = new(ordinal, invoked, outcome, error, exposure, stop, usageKnown, limitKind);
+        value = new(ordinal, invoked, outcome, error, exposure, stop, usageKnown, limitKind, responseRejection);
         return true;
     }
     internal string Render() =>
         Ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture) +
         "{invoked=" + Boolean(ProviderInvoked) + ",outcome=" + ActionHostRuntimeFailureDiagnostic.Label(Outcome) +
         ",error=" + ActionHostRuntimeFailureDiagnostic.Label(Error) + ",exposure=" + ActionHostRuntimeFailureDiagnostic.Label(Exposure) +
-        ",stop=" + ActionHostRuntimeFailureDiagnostic.Label(Stop) + ",core=" + Boolean(CoreUsageKnown) + ",limit=" + LimitLabel(LimitKind) + "}";
+        ",stop=" + ActionHostRuntimeFailureDiagnostic.Label(Stop) + ",core=" + Boolean(CoreUsageKnown) + ",limit=" + LimitLabel(LimitKind) +
+        (ResponseRejection == ActionHostProviderResponseRejection.Unknown ? "" : ",response=" + ResponseRejectionLabel(ResponseRejection)) + "}";
+    private static string ResponseRejectionLabel(ActionHostProviderResponseRejection value) => value switch
+    {
+        ActionHostProviderResponseRejection.BodyLength => "body_length",
+        ActionHostProviderResponseRejection.MediaType => "media_type",
+        ActionHostProviderResponseRejection.BodySyntax => "body_syntax",
+        ActionHostProviderResponseRejection.Usage => "usage",
+        ActionHostProviderResponseRejection.Envelope => "envelope",
+        ActionHostProviderResponseRejection.ModelIdentity => "model_identity",
+        ActionHostProviderResponseRejection.Choices => "choices",
+        ActionHostProviderResponseRejection.FinishLength => "finish_length",
+        ActionHostProviderResponseRejection.FinishContentFilter => "finish_content_filter",
+        ActionHostProviderResponseRejection.FinishInsufficientSystemResource => "finish_insufficient_system_resource",
+        ActionHostProviderResponseRejection.FinishAborted => "finish_aborted",
+        ActionHostProviderResponseRejection.FinishUnsupported => "finish_unsupported",
+        ActionHostProviderResponseRejection.Message => "message",
+        ActionHostProviderResponseRejection.ToolCall => "tool_call",
+        ActionHostProviderResponseRejection.FinishPayloadMismatch => "finish_payload_mismatch",
+        ActionHostProviderResponseRejection.ResponseAdmission => "response_admission",
+        _ => "unknown",
+    };
     internal static string LimitLabel(ActionHostProviderLimitKind value) => value switch
     {
         ActionHostProviderLimitKind.Unknown => "unknown",

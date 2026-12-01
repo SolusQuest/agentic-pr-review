@@ -312,7 +312,7 @@ internal enum Cr1DevelopmentRefusal
 internal static class Cr1DevelopmentProfile
 {
     internal const string Id = "cr1-solus-internal5-cap";
-    internal const string PackageVersion = "0.1.0-internal.5";
+    internal const string PackageVersion = "0.1.0-internal.6";
     internal const int RetainedAttempts = 128;
     internal const int RetainedRecords = 512;
     internal const int RetainedBytes = 2_097_152;

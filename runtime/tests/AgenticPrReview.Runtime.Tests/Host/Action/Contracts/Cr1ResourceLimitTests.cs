@@ -61,4 +61,36 @@ public sealed class Cr1ResourceLimitTests
             ActionHostRuntimeDiagnosticValue.None, true, out _, ActionHostProviderLimitKind.ResponseToolCallCount));
     }
 
+    [Fact]
+    public void InvalidResponseDiagnosticRetainsTheFinalAssociatedReasonWithinTheSummaryBound()
+    {
+        const ActionHostProviderResponseRejection rejection =
+            ActionHostProviderResponseRejection.FinishInsufficientSystemResource;
+        var attempts = Enumerable.Range(1, 31).Select(i =>
+        {
+            Assert.True(ActionHostAttemptDiagnostic.TryCreate(i, true, ActionHostRuntimeDiagnosticValue.Succeeded,
+                ActionHostRuntimeDiagnosticValue.None, ActionHostRuntimeDiagnosticValue.Dispatched,
+                ActionHostRuntimeDiagnosticValue.None, true, out var attempt));
+            return attempt!;
+        }).ToList();
+        Assert.True(ActionHostAttemptDiagnostic.TryCreate(32, true, ActionHostRuntimeDiagnosticValue.Rejected,
+            ActionHostRuntimeDiagnosticValue.InvalidResponse, ActionHostRuntimeDiagnosticValue.Dispatched,
+            ActionHostRuntimeDiagnosticValue.None, true, out var last, responseRejection: rejection));
+        attempts.Add(last!);
+        Assert.True(ActionHostRuntimeFailureDiagnostic.TryCreate(attempts, ActionHostRuntimeDiagnosticValue.ProductionFailed,
+            ActionHostRuntimeDiagnosticValue.Failed, out var diagnostic));
+        Assert.EndsWith(",response=finish_insufficient_system_resource}", diagnostic!.Render(), StringComparison.Ordinal);
+        Assert.DoesNotContain(",response=", attempts[0].Render(), StringComparison.Ordinal);
+
+        Assert.False(ActionHostAttemptDiagnostic.TryCreate(1, true, ActionHostRuntimeDiagnosticValue.Failed,
+            ActionHostRuntimeDiagnosticValue.ProviderFailed, ActionHostRuntimeDiagnosticValue.Dispatched,
+            ActionHostRuntimeDiagnosticValue.None, true, out _, responseRejection: rejection));
+        Assert.False(ActionHostAttemptDiagnostic.TryCreate(1, false, ActionHostRuntimeDiagnosticValue.Rejected,
+            ActionHostRuntimeDiagnosticValue.InvalidResponse, ActionHostRuntimeDiagnosticValue.NotDispatched,
+            ActionHostRuntimeDiagnosticValue.None, true, out _, responseRejection: rejection));
+        Assert.False(ActionHostAttemptDiagnostic.TryCreate(1, true, ActionHostRuntimeDiagnosticValue.Rejected,
+            ActionHostRuntimeDiagnosticValue.InvalidResponse, ActionHostRuntimeDiagnosticValue.Dispatched,
+            ActionHostRuntimeDiagnosticValue.None, true, out _, responseRejection: (ActionHostProviderResponseRejection)999));
+    }
+
 }

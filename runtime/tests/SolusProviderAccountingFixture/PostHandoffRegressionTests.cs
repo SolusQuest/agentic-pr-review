@@ -27,6 +27,7 @@ static class PostHandoffRegressionTests
         await ProviderBatchAccounting();
         await CandidateFeedback();
         await PendingHostFeedback();
+        await ManagedResponseRejection();
         await ManagedFailureDiagnostic();
     }
 
@@ -116,12 +117,56 @@ static class PostHandoffRegressionTests
             context.CopyRestrictedPayload().AsSpan().SequenceEqual(source.CopyRestrictedPayload());
     }
 
+    internal static async Task ManagedResponseRejection()
+    {
+        foreach (var (finish, expected) in new[]
+        {
+            ("length", "finish_length"),
+            ("insufficient_system_resource", "finish_insufficient_system_resource"),
+            ("synthetic-finish-canary", "finish_unsupported"),
+        })
+        {
+            var response = JsonNode.Parse(F.Response(F.Usage()))!;
+            response["choices"]![0]!["finish_reason"] = finish;
+            using var handler = new ControlledHandler((_, _) => Task.FromResult(F.Http(response.ToJsonString())));
+            using var bridge = F.Bridge(handler);
+            var domain = new ProofDomain();
+            var result = await F.Run(bridge, domain);
+            F.Check(result.Termination == ActionHostTerminationReason.ProviderFailure &&
+                result.Accounting is { ProviderAttempts: 1, ProviderFailedAttempts: 1, ProviderRetries: 0,
+                    UsageCompleteness: AccountingCompleteness.Complete } &&
+                handler.Sends == 1 && domain.Calls == 0 && !result.EligibleForProductValidation,
+                "response_rejection_still_fails_with_independent_accounting");
+
+            var diagnostic = result.FailureDiagnostic!;
+            F.Check(diagnostic.Attempts.Length == 1 &&
+                diagnostic.Attempts[0].Render().Contains(",response=" + expected + "}", StringComparison.Ordinal),
+                "response_rejection_uses_exact_closed_label");
+            F.Check(ActionHostStepSummary.TryCreate(null, null, null, ActionHostStateDisposition.NotCommitted,
+                    out var summary), "response_rejection_completion_input");
+            F.Check(ActionHostAnnotation.TryCreate(ActionHostAnnotationCode.AgentResultInvalid, out var annotation),
+                "response_rejection_annotation_input");
+            F.Check(ActionHostCompletion.TryCreate("r4-h1", ActionHostStatus.AgentResultInvalid,
+                summary, [annotation!], out var completion), "response_rejection_completion_created");
+            var capture = new AgenticPrReview.Runtime.ActionHost.ActionHostAccountingCapture();
+            capture.Complete(result.Accounting, result.Termination, diagnostic);
+            F.Check(AgenticPrReview.Runtime.ActionHost.Serialization.ActionHostJsonCodec.TryWriteCompletion(
+                capture.Apply(completion!), out var wire), "response_rejection_completion_serializes");
+            using var document = JsonDocument.Parse(wire);
+            var rendered = document.RootElement.GetProperty("summary").GetString()!;
+            F.Check(rendered.Contains(",response=" + expected + "}", StringComparison.Ordinal) &&
+                !rendered.Contains("synthetic-finish-canary", StringComparison.Ordinal) &&
+                !rendered.Contains(F.Reasoning, StringComparison.Ordinal) &&
+                !rendered.Contains(F.Credential, StringComparison.Ordinal), "response_rejection_summary_privacy");
+        }
+    }
+
     private static async Task ManagedFailureDiagnostic()
     {
         var sends = 0;
         using var handler = new ControlledHandler((_, _) => Task.FromResult(F.Http(++sends == 1
             ? F.Response(F.Usage(), tools: true, reasoning: "synthetic-short")
-            : F.Response(F.Usage(), reasoning: F.Reasoning + new string('r', 2048)))));
+            : F.Response(F.Usage(), reasoning: new string('r', Cr1DevelopmentProfile.ContinuationBytes)))));
         using var bridge = F.Bridge(handler);
         var capability = new PauseCapability(_ => Task.CompletedTask);
         var domain = new ProofDomain();
@@ -177,9 +222,9 @@ static class PostHandoffRegressionTests
             notInvoked.Render().Contains("core=no", StringComparison.Ordinal), "diagnostic_false_boolean_labels");
         F.Check(SolusReviewFacts.DescribeAttempt(1, fact with { Error = (ProviderError)999 })!.Error ==
                 ActionHostRuntimeDiagnosticValue.Unknown && SolusReviewFacts.DescribeAttempt(0, fact) is null &&
-            SolusReviewFacts.DescribeAttempt(7, fact) is null,
+            SolusReviewFacts.DescribeAttempt(Cr1DevelopmentProfile.PhysicalAttempts + 1, fact) is null,
             "diagnostic_rejects_ordinals_and_normalizes_undefined_enum");
-        F.Check(!ActionHostRuntimeFailureDiagnostic.TryCreate(Enumerable.Repeat(missing, 7).ToArray(),
+        F.Check(!ActionHostRuntimeFailureDiagnostic.TryCreate(Enumerable.Repeat(missing, Cr1DevelopmentProfile.PhysicalAttempts + 1).ToArray(),
                 ActionHostRuntimeDiagnosticValue.RuntimeLimit, ActionHostRuntimeDiagnosticValue.ResourceLimit, out _) &&
             !ActionHostRuntimeFailureDiagnostic.TryCreate([missing, missing], ActionHostRuntimeDiagnosticValue.RuntimeLimit,
                 ActionHostRuntimeDiagnosticValue.ResourceLimit, out _) &&
@@ -285,14 +330,16 @@ static class PostHandoffRegressionTests
 
     private static async Task ProviderBatchAccounting()
     {
-        foreach (var count in new[] { 3, 4 })
+        var cap = Cr1DevelopmentProfile.ToolCallsPerBatch;
+        foreach (var count in new[] { cap, cap + 1 })
         {
+            var withinBatch = count == cap;
             var response = JsonNode.Parse(F.Response(F.Usage(), tools: true))!;
             response["choices"]![0]!["message"]!["tool_calls"] = new JsonArray(
                 Enumerable.Range(0, count).Select(i =>
                     JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(F.Call("batch-" + i)))).ToArray());
             var body = response.ToJsonString();
-            var expectedOutcome = count == 3 ? ProviderOutcome.Succeeded : ProviderOutcome.Rejected;
+            var expectedOutcome = withinBatch ? ProviderOutcome.Succeeded : ProviderOutcome.Rejected;
             using var directHandler = new ControlledHandler((_, _) => Task.FromResult(F.Http(body)));
             using var directProvider = F.Provider(directHandler);
             var first = F.Request(Guid.NewGuid());
@@ -300,7 +347,7 @@ static class PostHandoffRegressionTests
                 [new PauseTool().Descriptor], requiredCapabilities: ProviderCapabilities.Continuation | ProviderCapabilities.ToolCalls,
                 bounds: SolusReviewBridge.Bounds()));
             F.Check(exchange.Outcome == expectedOutcome &&
-                exchange.Error == (count == 3 ? ProviderError.None : ProviderError.LimitExceeded) &&
+                exchange.Error == (withinBatch ? ProviderError.None : ProviderError.LimitExceeded) &&
                 directHandler.Sends == 1 && exchange.Observation.Exposure == DispatchExposure.Dispatched &&
                 exchange.Observation.Usage.InputTokens == 10 && exchange.Observation.Usage.OutputTokens == 5,
                 "actual_provider_batch_bound_" + count);
@@ -318,15 +365,15 @@ static class PostHandoffRegressionTests
                 new(6, TimeSpan.FromSeconds(10)), AgentCapability.WorkUnitLimit | AgentCapability.DurationLimit |
                 AgentCapability.Cancellation | AgentCapability.UsageReporting | AgentCapability.DispatchLimits |
                 AgentCapability.ToolInvocationLimit,
-                new(maximumLogicalCalls: 1, maximumPhysicalDispatches: 1, maximumToolInvocations: 6));
+                new(maximumLogicalCalls: 1, maximumPhysicalDispatches: 1, maximumToolInvocations: Cr1DevelopmentProfile.ToolInvocations));
             var result = await agent.ExecuteAsync(request);
             var accounting = facts.Freeze(result.Usage);
             F.Check(result.Reason == AgentTerminationReason.ResourceLimit && handler.Sends == 1 &&
-                hooks.Attempts.Single().Outcome == expectedOutcome && capability.Entries == (count == 3 ? 3 : 0),
+                hooks.Attempts.Single().Outcome == expectedOutcome && capability.Entries == (withinBatch ? count : 0),
                 "actual_batch_or_local_stop_" + count);
             F.Check(accounting is { ProviderAttempts: 1, ProviderRetries: 0, InputTokens: 10, OutputTokens: 5,
                 CacheHitTokens: 4, CacheMissTokens: 6, AttemptCompleteness: AccountingCompleteness.Complete,
-                UsageCompleteness: AccountingCompleteness.Complete } && accounting.ProviderFailedAttempts == (count == 3 ? 0 : 1),
+                UsageCompleteness: AccountingCompleteness.Complete } && accounting.ProviderFailedAttempts == (withinBatch ? 0 : 1),
                 "actual_batch_failure_preserves_usage_" + count);
         }
     }
