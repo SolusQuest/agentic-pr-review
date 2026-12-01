@@ -5,6 +5,12 @@ import { STAGE_LIMITS } from './stage-candidate.format.mjs';
 const ROOT = `/repos/${REPOSITORY}`;
 const writeFailures = new WeakMap();
 
+export class PromotionPublicReadUnavailable extends Error {
+  constructor() {
+    super('promotion_public_read_unavailable');
+  }
+}
+
 export function promotionWriteOutcome(error) {
   return writeFailures.get(error) ?? 'response_unknown';
 }
@@ -22,7 +28,7 @@ function writeRefusal(status) {
   );
   return error;
 }
-// Role-specific fixed routes. No retries, arbitrary URLs, settings writes,
+// Role-specific fixed routes. No transport retries, arbitrary URLs, settings writes,
 // release creation, upload, delete, ref update or credential-bearing redirects.
 export function promotionHttp(token, role) {
   requireThat(
@@ -70,7 +76,14 @@ export function promotionHttp(token, role) {
         signal: AbortSignal.timeout(30000),
       });
     } catch {
+      if (role === 'public') throw new PromotionPublicReadUnavailable();
       throw new Error('promotion_transport_unknown');
+    }
+  }
+  async function classifyPublicRead(response) {
+    if (role === 'public' && [404, 408, 429, 500, 502, 503, 504].includes(response.status)) {
+      await response.body?.cancel().catch(() => {});
+      throw new PromotionPublicReadUnavailable();
     }
   }
   async function bytes(response, cap) {
@@ -91,6 +104,7 @@ export function promotionHttp(token, role) {
   async function get(path, absent = false) {
     const response = await request('GET', path);
     if (absent && response.status === 404) return null;
+    await classifyPublicRead(response);
     requireThat(response.status === 200, 'promotion_read_denied');
     try {
       return JSON.parse(
@@ -162,9 +176,11 @@ export function promotionHttp(token, role) {
       try {
         r = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(30000) });
       } catch {
+        if (role === 'public') throw new PromotionPublicReadUnavailable();
         throw new Error('promotion_download_failed');
       }
     }
+    await classifyPublicRead(r);
     requireThat(
       r.status === 200 && Number.isSafeInteger(size) && size > 0 && size <= 67108864,
       'promotion_download_denied',

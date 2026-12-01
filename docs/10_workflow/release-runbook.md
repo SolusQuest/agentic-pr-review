@@ -454,6 +454,13 @@ fixed guard code when available. A failed readback can report the earlier write
 response category. Credentials, exception text, and response bodies stay out
 of these diagnostics.
 
+Public release readback can have a short visibility delay after exact
+authenticated publication. The public verification phase permits up to five
+shared read retries in the first minute and within the original deadline.
+Transient anonymous fetch failures and an absent release can be read again.
+Identity, inventory, byte, provenance, runtime, and signature mismatches stop
+the operation. The observer reports the failed public verification substage.
+
 A lost reply is reconciled by exact GETs, never mutation replay. The still-live
 original owner may proceed to its next never-dispatched operation after exact
 readback. Every new invocation with an existing batch is read-only: complete

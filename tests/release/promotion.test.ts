@@ -28,7 +28,11 @@ async function fixture(completion = false) {
   return x;
 }
 const run = (x: any, input = x.input, extra = {}) =>
-  promoteCandidate(input, { ...x.env, ...extra }, { transport: x.transport });
+  promoteCandidate(
+    input,
+    { ...x.env, ...extra },
+    { transport: x.transport, waitForPublicRead: async () => {} },
+  );
 
 describe('P5 synthetic immutable promotion, original bytes and tag-last recovery', () => {
   test('format3 traverses actual P9 parser and shared reader without rewriting either failed producer', async () => {
@@ -121,6 +125,48 @@ describe('P5 synthetic immutable promotion, original bytes and tag-last recovery
     expect(outcomes.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT', 'PATCH', 'POST']);
   });
+  test('one original owner waits for the public release and asset before creating the tag', async () => {
+    const x = await fixture();
+    const fetch = globalThis.fetch;
+    const firstAsset = x.staged.assets[0];
+    let listMissing = true;
+    let assetMissing = true;
+    vi.stubGlobal('fetch', async (url: string | URL, options?: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (!new Headers(options?.headers).has('Authorization')) {
+        if (listMissing && path.endsWith('/releases')) {
+          listMissing = false;
+          return Response.json([]);
+        }
+        if (assetMissing && path.endsWith('/releases/assets/' + firstAsset.id)) {
+          assetMissing = false;
+          return new Response(null, { status: 404 });
+        }
+      }
+      return fetch(url, options);
+    });
+    const wait = vi.fn(async () => {});
+    await expect(
+      promoteCandidate(x.input, { ...x.env }, { transport: x.transport, waitForPublicRead: wait }),
+    ).resolves.toHaveProperty('releaseId', '801');
+    expect(wait.mock.calls).toEqual([[1000], [2000]]);
+    expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT', 'PATCH', 'POST']);
+  }, 30_000);
+  test('exhausted public visibility leaves the Action tag absent with a fixed diagnostic', async () => {
+    const x = await fixture();
+    x.state.publicFault = 'unavailable';
+    const wait = vi.fn(async () => {});
+    const diagnostic = await promoteCandidate(
+      x.input,
+      { ...x.env },
+      { transport: x.transport, waitForPublicRead: wait },
+    ).then(() => 'unexpected success', promotionDiagnostic);
+    expect(wait.mock.calls).toEqual([[1000], [2000], [4000], [8000], [16000]]);
+    expect(diagnostic).toContain(
+      'checkpoint=public_release_readback outcome=not_attempted code=promotion_public_read_unavailable',
+    );
+    expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT', 'PATCH']);
+  }, 30_000);
   test('full P3/P4 composition, separate P/R, public reacquisition and runtime proof precede exact T tag', async () => {
     const x = await fixture();
     vi.stubEnv('R7_PUBLISH_TOKEN', x.env.R7_PUBLISH_TOKEN);

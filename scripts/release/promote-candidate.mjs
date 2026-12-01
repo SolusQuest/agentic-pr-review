@@ -29,6 +29,7 @@ import {
 } from './promote-candidate.format.mjs';
 import {
   promotionHttp,
+  PromotionPublicReadUnavailable,
   promotionWriteOutcome,
   verifyPublicRuntime,
 } from './promote-candidate.http.mjs';
@@ -55,7 +56,13 @@ const diagnosticCodes = new Set([
   'promotion_pagination_invalid',
   'promotion_pagination_incomplete',
   'promotion_asset_record_drift',
+  'promotion_public_read_unavailable',
   'promotion_public_bytes_drift',
+  'promotion_public_asset_drift',
+  'promotion_public_repository_denied',
+  'promotion_redirect_denied',
+  'promotion_download_denied',
+  'promotion_asset_size_drift',
   'promotion_runtime_denied',
   'promotion_release_verification_denied',
   'promotion_payload_ref_missing',
@@ -68,6 +75,8 @@ const diagnosticCodes = new Set([
   'stage_release_id_drift',
   'stage_foreign_release',
   'stage_asset_set_drift',
+  'stage_asset_drift',
+  'stage_asset_id_drift',
   'stage_intent_ambiguous',
   'stage_intent_identity_denied',
   'stage_intent_transport_drift',
@@ -283,8 +292,35 @@ async function nativeReleaseProof(tag, archivePath, scratch, env) {
   await gh(['release', 'verify', tag, '--repo', REPOSITORY]);
   await gh(['release', 'verify-asset', tag, archivePath, '--repo', REPOSITORY]);
 }
-async function publicProof(input, r, evidence, publicHttp, output, env) {
-  const repository = await publicHttp.get(ROOT);
+async function publicProof(input, r, evidence, publicHttp, output, env, until, progress, wait) {
+  // A short shared budget applies only to public visibility reads.
+  const visibilityEnd = Math.min(until, Date.now() + 60_000);
+  let retries = 0;
+  const observe = async (read) => {
+    for (;;) {
+      fresh(until);
+      try {
+        const result = await read();
+        fresh(until);
+        return result;
+      } catch (error) {
+        const pause = 1_000 * 2 ** retries;
+        if (
+          !(
+            error instanceof PromotionPublicReadUnavailable ||
+            error?.message === 'stage_release_missing'
+          ) ||
+          retries >= 5 ||
+          Date.now() + pause >= visibilityEnd
+        )
+          throw error;
+        retries += 1;
+        await wait(pause);
+      }
+    }
+  };
+  progress.checkpoint = 'public_release_readback';
+  const repository = await observe(() => publicHttp.get(ROOT));
   requireThat(
     repository?.full_name === REPOSITORY &&
       decimal(repository.id) === REPOSITORY_ID &&
@@ -292,14 +328,17 @@ async function publicProof(input, r, evidence, publicHttp, output, env) {
       repository.visibility === 'public',
     'promotion_public_repository_denied',
   );
-  const state = await releaseState(publicHttp, evidence.descriptor, evidence.state.id, 'public');
+  const state = await observe(() =>
+    releaseState(publicHttp, evidence.descriptor, evidence.state.id, 'public'),
+  );
   const directory = join(output, 'public');
   await mkdir(directory, { mode: 0o700 });
   // This cache is populated ONLY by independently downloaded unauthenticated bytes.
   const cache = new Map(),
     paths = {};
+  progress.checkpoint = 'public_asset_download';
   for (const a of r.stagedRecord.assets) {
-    const bytes = await publicHttp.assetBytes(a.id, a.size);
+    const bytes = await observe(() => publicHttp.assetBytes(a.id, a.size));
     requireThat(sha256(bytes) === a.sha256, 'promotion_public_bytes_drift');
     const path = join(directory, a.name);
     await durableFile(path, bytes);
@@ -312,6 +351,7 @@ async function publicProof(input, r, evidence, publicHttp, output, env) {
   );
   const original = r.stageRequest,
     pair = original.pair;
+  progress.checkpoint = 'public_qualification';
   await verifyQualifiedPair(
     {
       ...input,
@@ -330,10 +370,17 @@ async function publicProof(input, r, evidence, publicHttp, output, env) {
     },
     env,
   );
+  fresh(until);
+  progress.checkpoint = 'public_runtime';
   await verifyPublicRuntime(pair.action.runtime.policy);
+  fresh(until);
+  progress.checkpoint = 'public_release_integrity';
   await nativeReleaseProof(evidence.descriptor.tag, paths[pair.payload.archiveName], output, env);
   // Re-enumerate identities after the independent gate; replacement IDs cannot be hidden by a cache.
-  const after = await releaseState(publicHttp, evidence.descriptor, state.id, 'public');
+  progress.checkpoint = 'public_final_readback';
+  const after = await observe(() =>
+    releaseState(publicHttp, evidence.descriptor, state.id, 'public'),
+  );
   requireThat(
     same(await verifyAssets(publicHttp, after, evidence.assets, cache), r.stagedRecord.assets),
     'promotion_public_asset_drift',
@@ -494,9 +541,18 @@ async function performPromotion(input, env, adapters, progress) {
       'promotion_publish_response_drift',
     );
   }
-  progress.checkpoint = 'public_verification';
   progress.outcome = 'not_attempted';
-  const proof = await publicProof(input, r, evidence, publicHttp, output, env);
+  const proof = await publicProof(
+    input,
+    r,
+    evidence,
+    publicHttp,
+    output,
+    env,
+    until,
+    progress,
+    adapters.waitForPublicRead ?? delay,
+  );
   if (phase === 'draft') {
     progress.checkpoint = 'pre_tag_checks';
     await check(true, false);
