@@ -67,6 +67,8 @@ const PUBLIC_CODES = new Set([
   'finish_claim_present',
   'sdk_operation_denied',
   'sdk_readback_denied',
+  'sdk_read_scope_denied',
+  'sdk_current_read_not_visible',
   'stage_action_read_denied',
   'stage_arguments_invalid',
   'stage_asset_bytes_drift',
@@ -92,6 +94,7 @@ const PUBLIC_CODES = new Set([
   'stage_intent_invalid',
   'stage_intent_limit',
   'stage_intent_missing',
+  'stage_intent_not_visible',
   'stage_intent_producer_denied',
   'stage_intent_transport_drift',
   'stage_intent_write_unknown',
@@ -165,7 +168,7 @@ export function stagingDiagnostic(error) {
     : '';
   return `candidate_staging_denied checkpoint=${point}${sdkPoint} code=${code}\n`;
 }
-function sdkFailure(result, operation) {
+function sdkFailure(result, { operation, currentRun }) {
   const keys =
     result && typeof result === 'object' && !Array.isArray(result)
       ? Object.keys(result).sort().join(',')
@@ -175,6 +178,14 @@ function sdkFailure(result, operation) {
   if (
     !(
       code === 'unknown' ||
+      (code === 'sdk_read_scope_denied' &&
+        point === 'config' &&
+        currentRun === true &&
+        operation === 'download') ||
+      (code === 'sdk_current_read_not_visible' &&
+        point === 'transfer' &&
+        currentRun === true &&
+        operation === 'download') ||
       (code === 'sdk_readback_denied' && point === 'readback' && operation === 'download') ||
       (code === 'sdk_operation_denied' &&
         point === 'config' &&
@@ -236,7 +247,7 @@ async function sdk(config, scratch, env) {
     if (Number.isInteger(failed.code) && failed.code !== 0 && !failed.killed && !failed.signal) {
       let detail;
       try {
-        detail = sdkFailure(JSON.parse(await readBoundedFile(resultPath, 256)), config.operation);
+        detail = sdkFailure(JSON.parse(await readBoundedFile(resultPath, 256)), config);
       } catch {
         /* Missing, malformed or oversized diagnostics never permit continuation. */
       }
@@ -286,7 +297,7 @@ export function artifactTransport(scratch, env) {
       );
       return decimal(r.id);
     },
-    async download(a, raw, cap) {
+    async download(a, raw, cap, currentRun = false) {
       const directory = join(scratch, 'artifact-' + decimal(a.id) + '-' + randomUUID());
       await mkdir(directory, { mode: 0o700 });
       const runId = decimal(a.workflow_run.id),
@@ -295,8 +306,9 @@ export function artifactTransport(scratch, env) {
         [runId, id].every((x) => Number.isSafeInteger(Number(x)) && String(Number(x)) === x),
         'stage_download_id_invalid',
       );
+      requireThat(!currentRun || (raw && runId === env.GITHUB_RUN_ID), 'sdk_read_scope_denied');
       await sdk(
-        { operation: 'download', id, runId, directory, raw, sha256: a.digest.slice(7) },
+        { operation: 'download', id, runId, directory, raw, sha256: a.digest.slice(7), currentRun },
         scratch,
         env,
       );
@@ -519,6 +531,7 @@ export async function intentMetadata(
   transport,
   until,
   boundedByExpiry = false,
+  acknowledgedId = null,
 ) {
   const all = await http.list(
     `${ROOT}/actions/artifacts?name=${encodeURIComponent(name)}`,
@@ -543,7 +556,45 @@ export async function intentMetadata(
       run.head_sha === r.controlCommit,
     'stage_intent_identity_denied',
   );
-  const raw = await transport.download(a, true, STAGE_LIMITS.intent);
+  async function confirmProducer(p) {
+    const producerRun = await http.get(`${ROOT}/actions/runs/${p.runId}/attempts/${p.runAttempt}`);
+    const repository = (x) => x?.full_name === REPOSITORY && decimal(x.id) === REPOSITORY_ID;
+    // Failed/cancelled attempts are precisely where lost-reply recovery is needed.
+    requireThat(
+      decimal(producerRun.id) === p.runId &&
+        decimal(producerRun.run_attempt) === p.runAttempt &&
+        repository(producerRun.repository) &&
+        repository(producerRun.head_repository) &&
+        producerRun.path === WORKFLOW &&
+        producerRun.head_sha === p.workflowCommit &&
+        producerRun.head_branch === 'main' &&
+        producerRun.event === 'workflow_dispatch' &&
+        (acknowledgedId
+          ? producerRun.status === 'in_progress'
+          : ['in_progress', 'completed', 'queued', 'waiting'].includes(producerRun.status)),
+      'stage_intent_producer_denied',
+    );
+  }
+  if (acknowledgedId) {
+    const bytes = Buffer.from(canonicalJson(expected));
+    requireThat(
+      id === acknowledgedId &&
+        decimal(run.id) === expected.producer.runId &&
+        a.size_in_bytes === bytes.length &&
+        a.digest === 'sha256:' + sha256(bytes),
+      'stage_intent_transport_drift',
+    );
+    await confirmProducer(expected.producer);
+    fresh(until);
+  }
+  let raw;
+  try {
+    raw = await transport.download(a, true, STAGE_LIMITS.intent, Boolean(acknowledgedId));
+  } catch (error) {
+    if (acknowledgedId && diagnostics.get(error)?.code === 'sdk_current_read_not_visible')
+      return null;
+    throw error;
+  }
   requireThat(
     raw.bytes.length === a.size_in_bytes && sha256(raw.bytes) === a.digest.slice(7),
     'stage_intent_transport_drift',
@@ -558,26 +609,13 @@ export async function intentMetadata(
   requireThat(
     intent.producer.workflowCommit === r.controlCommit &&
       intent.producer.runId === decimal(run.id) &&
+      (!acknowledgedId || same(intent.producer, expected.producer)) &&
       same(intent, { ...expected, producer: intent.producer }) &&
       canonicalJson(intent) === raw.bytes.toString('utf8'),
     'stage_intent_drift',
   );
-  const p = intent.producer,
-    producerRun = await http.get(`${ROOT}/actions/runs/${p.runId}/attempts/${p.runAttempt}`);
-  const repository = (x) => x?.full_name === REPOSITORY && decimal(x.id) === REPOSITORY_ID;
-  // Failed/cancelled attempts are precisely where lost-reply recovery is needed.
-  requireThat(
-    decimal(producerRun.id) === p.runId &&
-      decimal(producerRun.run_attempt) === p.runAttempt &&
-      repository(producerRun.repository) &&
-      repository(producerRun.head_repository) &&
-      producerRun.path === WORKFLOW &&
-      producerRun.head_sha === p.workflowCommit &&
-      producerRun.head_branch === 'main' &&
-      producerRun.event === 'workflow_dispatch' &&
-      ['in_progress', 'completed', 'queued', 'waiting'].includes(producerRun.status),
-    'stage_intent_producer_denied',
-  );
+  const p = intent.producer;
+  if (!acknowledgedId) await confirmProducer(p);
   return { artifactId: id, sha256: a.digest.slice(7), producer: p, expiresAt: a.expires_at };
 }
 
@@ -1318,15 +1356,18 @@ export async function stageCandidate(input, env = process.env, adapters = {}, pr
       /* Uncertain persistence never authorizes release mutation. */
     }
     checkpoint(progress, 'intent_reconcile');
-    fence = await intentMetadata(http, name, r, expectedIntent, transport, until);
-    // Retry only a complete empty census after a positive upload acknowledgement.
+    const readAcknowledged = () =>
+      intentMetadata(http, name, r, expectedIntent, transport, until, false, uploadedId);
+    fence = await readAcknowledged();
+    // Retry only a complete empty census or a typed empty current-job lookup.
     for (const interval of readbackIntervals) {
       if (fence || !uploadedId) break;
       fresh(until - interval);
       await pause(interval);
       fresh(until);
-      fence = await intentMetadata(http, name, r, expectedIntent, transport, until);
+      fence = await readAcknowledged();
     }
+    requireThat(fence || !uploadedId, 'stage_intent_not_visible');
     requireThat(
       uploadedId &&
         fence?.artifactId === uploadedId &&

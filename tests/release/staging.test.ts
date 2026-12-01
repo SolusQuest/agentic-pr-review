@@ -1,4 +1,6 @@
 import { readFileSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
@@ -370,6 +372,7 @@ describe('P4 synthetic qualified original staging and durable at-most-once recov
   });
   test('waits for the one acknowledged intent to appear before starting the release writes', async () => {
     const x = await fixture();
+    const download = vi.spyOn(x.transport, 'download');
     const delay = vi.fn(async (_interval: number) => {
       expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT']);
     });
@@ -378,6 +381,12 @@ describe('P4 synthetic qualified original staging and durable at-most-once recov
       stageCandidate(x.input, { ...x.env }, { transport: x.transport, delay }),
     ).resolves.toHaveProperty('releaseId', '801');
     expect(delay.mock.calls).toEqual([[250], [500]]);
+    expect(download).toHaveBeenCalledExactlyOnceWith(
+      x.state.intents[0],
+      true,
+      expect.any(Number),
+      true,
+    );
     expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT', ...Array(15).fill('POST')]);
   });
   test('an acknowledged intent still absent at the readback limit fences all release writes', async () => {
@@ -386,12 +395,121 @@ describe('P4 synthetic qualified original staging and durable at-most-once recov
     x.state.hiddenIntentReads = 8;
     await expect(
       stageCandidate(x.input, { ...x.env }, { transport: x.transport, delay }),
-    ).rejects.toThrow('stage_intent_write_unknown');
+    ).rejects.toThrow('stage_intent_not_visible');
     expect(delay.mock.calls).toEqual([[250], [500], [1000], [2000], [4000], [8000], [12000]]);
     expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT']);
     await expect(run(x, x.again())).rejects.toThrow('stage_recovery_incomplete');
     expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT']);
   });
+  test('checks the acknowledged producer and exact metadata bytes before using current-job lookup', async () => {
+    const x = await fixture();
+    const upload = x.transport.upload;
+    const download = vi.spyOn(x.transport, 'download');
+    x.transport.upload = async (...args: Parameters<typeof upload>) => {
+      const id = await upload(...args);
+      x.state.intents[0].digest = 'sha256:' + '0'.repeat(64);
+      return id;
+    };
+    await expect(run(x)).rejects.toThrow('stage_intent_transport_drift');
+    expect(download).not.toHaveBeenCalled();
+    expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT']);
+  });
+  test('reads a newly acknowledged intent via the scoped SDK when the REST download is unavailable', async () => {
+    const x = await fixture();
+    const requests: Array<{ method?: string; path?: string; body: unknown; authorized: boolean }> =
+      [];
+    const claimedScope = {
+      workflow_run_backend_id: 'synthetic-run',
+      workflow_job_run_backend_id: 'synthetic-job',
+    };
+    const token =
+      'e30.' +
+      Buffer.from(JSON.stringify({ scp: 'Actions.Results:synthetic-run:synthetic-job' })).toString(
+        'base64url',
+      ) +
+      '.fixture';
+    let checks = 0;
+    const server = createServer(async (request, response) => {
+      const body = [];
+      for await (const chunk of request) body.push(chunk);
+      requests.push({
+        method: request.method,
+        path: request.url,
+        body: body.length ? JSON.parse(Buffer.concat(body).toString('utf8')) : null,
+        authorized: request.headers.authorization === 'Bearer ' + token,
+      });
+      const artifact = x.state.intents[0];
+      if (request.url === '/blob') {
+        response.setHeader('content-disposition', 'attachment; filename="intent.json"');
+        response.end(x.state.intentBytes.get(artifact.id));
+      } else {
+        response.setHeader('content-type', 'application/json');
+        if (request.url?.endsWith('/ListArtifacts')) {
+          const artifacts =
+            ++checks === 1
+              ? []
+              : [
+                  {
+                    ...claimedScope,
+                    name: artifact.name,
+                    database_id: artifact.id,
+                  },
+                ];
+          response.end(JSON.stringify({ artifacts }));
+        } else if (request.url?.endsWith('/GetSignedArtifactURL')) {
+          const port = (server.address() as AddressInfo).port;
+          response.end(JSON.stringify({ signed_url: 'http://127.0.0.1:' + port + '/blob' }));
+        } else {
+          response.statusCode = 404;
+          response.end('{}');
+        }
+      }
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+      const scratch = join(x.f.root, 'new-intent-sdk');
+      mkdirSync(scratch);
+      const transport = {
+        upload: x.transport.upload,
+        download: staging.artifactTransport(scratch, {
+          ...x.env,
+          ACTIONS_RESULTS_URL: base,
+          ACTIONS_RUNTIME_TOKEN: token,
+          GITHUB_API_URL: base,
+          GITHUB_SERVER_URL: 'https://github.com',
+          NO_PROXY: '127.0.0.1',
+        }).download,
+      };
+      const delay = vi.fn(async (_interval: number) => {});
+      await expect(
+        stageCandidate(x.input, { ...x.env }, { transport, delay }),
+      ).resolves.toHaveProperty('releaseId', '801');
+      expect(delay.mock.calls).toEqual([[250]]);
+      expect(requests.map(({ method, path }) => [method, path?.split('/').at(-1)])).toEqual([
+        ['POST', 'ListArtifacts'],
+        ['POST', 'ListArtifacts'],
+        ['POST', 'GetSignedArtifactURL'],
+        ['GET', 'blob'],
+      ]);
+      for (const request of requests.slice(0, 2)) {
+        expect(request.body).toEqual({ ...claimedScope, id_filter: '601' });
+        expect(request.authorized).toBe(true);
+      }
+      expect(requests[2].body).toEqual({ ...claimedScope, name: x.state.intents[0].name });
+      expect(requests[2].authorized).toBe(true);
+      expect(requests[3].authorized).toBe(false);
+      expect(x.state.writes.map((w: any) => w.method)).toEqual([
+        'INTENT',
+        ...Array(15).fill('POST'),
+      ]);
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+    }
+  }, 15000);
   test.each(Array.from({ length: 15 }, (_, n) => n + 1))(
     'unknown uncommitted reply at mutation %s remains fenced after restart',
     async (n) => {

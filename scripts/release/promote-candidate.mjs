@@ -49,6 +49,9 @@ const diagnosticCodes = new Set([
   'promotion_token_isolation_denied',
   'promotion_intent_not_visible',
   'promotion_intent_write_unknown',
+  'stage_intent_producer_denied',
+  'stage_intent_transport_drift',
+  'sdk_read_scope_denied',
   'promotion_recovery_incomplete',
   'promotion_read_denied',
   'promotion_transport_unknown',
@@ -121,8 +124,8 @@ export function promotionDiagnostic(error) {
 }
 
 async function readNewIntent(read, uploadedId, until) {
-  // Repeat only a complete empty census after the SDK positively identified
-  // the single upload. A conflicting or malformed census fails immediately.
+  // Repeat only an empty census or a typed empty current-job lookup after the
+  // SDK positively identified the single upload.
   let fence = await read();
   for (let retry = 0; !fence && uploadedId && retry < 5; retry++) {
     fresh(until - 1000);
@@ -463,7 +466,8 @@ async function performPromotion(input, env, adapters, progress) {
   fresh(until);
   const name = promotionIntentName(r),
     expected = promotionIntent(r, sha256(input.promotionRequestBytes), producer);
-  const readIntent = () => intentMetadata(http, name, r, expected, transport, until);
+  const readIntent = (acknowledgedId = null) =>
+    intentMetadata(http, name, r, expected, transport, until, false, acknowledgedId);
   progress.checkpoint = 'prior_intent';
   let fence = await readIntent();
   async function check(publicPayload, complete) {
@@ -534,7 +538,7 @@ async function performPromotion(input, env, adapters, progress) {
     }
     if (uploadedId) progress.outcome = 'upload_acknowledged';
     progress.checkpoint = 'intent_readback';
-    fence = await readNewIntent(readIntent, uploadedId, until);
+    fence = await readNewIntent(() => readIntent(uploadedId), uploadedId, until);
     requireThat(
       uploadedId &&
         fence?.artifactId === uploadedId &&
