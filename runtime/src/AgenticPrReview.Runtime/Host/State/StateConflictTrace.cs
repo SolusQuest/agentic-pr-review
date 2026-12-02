@@ -180,6 +180,14 @@ internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
                 terminal = outcome;
     }
 
+    internal void AttributeReconciliationCancellation(StateReconciliationTerminal? deadline)
+    {
+        lock (gate)
+            if (terminal == StateReconciliationTerminal.Cancelled &&
+                deadline is StateReconciliationTerminal.FinalizationDeadline or StateReconciliationTerminal.HostDeadline)
+                terminal = deadline;
+    }
+
     internal void RecordReconciliation(StateReconciliationStage stage)
     {
         lock (gate) reconciliation ??= (stage, detail, terminal);

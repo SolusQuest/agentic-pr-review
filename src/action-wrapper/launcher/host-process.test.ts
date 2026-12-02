@@ -318,6 +318,14 @@ describe('W1 private Host framing', () => {
         'publication-result-cleanup--cleanup-inventory--census-unstable',
       ],
       [
+        reconciliation('acceptance-receipt--receipt-observation--finalization-deadline'),
+        'acceptance-receipt--receipt-observation--finalization-deadline',
+      ],
+      [
+        reconciliation('acceptance-receipt--receipt-observation--host-deadline'),
+        'acceptance-receipt--receipt-observation--host-deadline',
+      ],
+      [
         reconciliation('acceptance-exact-head--exact-head-transport--none'),
         'acceptance-exact-head--exact-head-transport--none',
       ],
@@ -438,7 +446,7 @@ describe('W1 private Host framing', () => {
     });
   });
 
-  it.each(['incomplete', 'census_unstable'])(
+  it.each(['incomplete', 'census_unstable', 'finalization_deadline', 'host_deadline'])(
     'preserves the %s reconciliation terminal',
     async (terminal) => {
       const diagnostic = reconciliationDiagnostic.replace(

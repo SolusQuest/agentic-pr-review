@@ -420,6 +420,23 @@ public sealed class PreviewStateConflictTraceTests
     }
 
     [Fact]
+    public void ReceiptCancellationOnlyUsesAnObservedHostDeadline()
+    {
+        var trace = new StateConflictTrace();
+        trace.NoteReconciliation(StateReconciliationDetail.ReceiptObservation, StateReconciliationTerminal.Conflict);
+        trace.AttributeReconciliationCancellation(StateReconciliationTerminal.HostDeadline);
+        trace.RecordReconciliation(StateReconciliationStage.AcceptanceReceipt);
+        Assert.Equal(StateReconciliationTerminal.Conflict, trace.ReadReconciliation().Terminal);
+
+        var cancelled = new StateConflictTrace();
+        cancelled.NoteReconciliation(StateReconciliationDetail.ReceiptObservation, StateReconciliationTerminal.Cancelled);
+        cancelled.AttributeReconciliationCancellation(null);
+        cancelled.AttributeReconciliationCancellation(StateReconciliationTerminal.FinalizationDeadline);
+        cancelled.RecordReconciliation(StateReconciliationStage.AcceptanceReceipt);
+        Assert.Equal(StateReconciliationTerminal.FinalizationDeadline, cancelled.ReadReconciliation().Terminal);
+    }
+
+    [Fact]
     public void SelectionCodesAreMappedWithoutPassingThroughText()
     {
         var incompatible = new StateConflictTrace();

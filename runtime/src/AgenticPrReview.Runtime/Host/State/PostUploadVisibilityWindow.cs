@@ -47,6 +47,8 @@ internal enum StateReconciliationTerminal
     RetentionFailed,
     CleanupFailed,
     Cancelled,
+    FinalizationDeadline,
+    HostDeadline,
     Invalid,
 }
 
@@ -151,6 +153,8 @@ internal static class StateReconciliationDiagnosticFormatter
         StateReconciliationTerminal.RetentionFailed => "retention_failed",
         StateReconciliationTerminal.CleanupFailed => "cleanup_failed",
         StateReconciliationTerminal.Cancelled => "cancelled",
+        StateReconciliationTerminal.FinalizationDeadline => "finalization_deadline",
+        StateReconciliationTerminal.HostDeadline => "host_deadline",
         StateReconciliationTerminal.Invalid => "invalid",
         _ => throw new ArgumentOutOfRangeException(nameof(value)),
     };

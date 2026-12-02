@@ -26,7 +26,7 @@ internal sealed class ActionHostTimeBudget : TimeProvider, IStateReconciliationD
 {
     internal static readonly TimeSpan PreStickyAllowance = TimeSpan.FromSeconds(StateRetentionRequirements.CurrentPreStickySeconds);
     internal static readonly TimeSpan FinalizationAllowance = TimeSpan.FromSeconds(StateRetentionRequirements.CurrentFinalizationSeconds);
-    internal static readonly TimeSpan HostAllowance = PreStickyAllowance + FinalizationAllowance;
+    internal static readonly TimeSpan HostAllowance = TimeSpan.FromSeconds(StateRetentionRequirements.CurrentHostSeconds);
     private readonly TimeProvider inner;
     private readonly long started;
     private readonly object gate = new();
@@ -80,6 +80,17 @@ internal sealed class ActionHostTimeBudget : TimeProvider, IStateReconciliationD
         }
     }
     public CancellationToken ReconciliationToken { get { ObserveTime(); return reconciliation.Token; } }
+    internal StateReconciliationTerminal? ReconciliationDeadline
+    {
+        get
+        {
+            ObserveTime();
+            if (hard.IsCancellationRequested) return StateReconciliationTerminal.HostDeadline;
+            return finalization.IsCancellationRequested
+                ? StateReconciliationTerminal.FinalizationDeadline
+                : null;
+        }
+    }
 
     internal void BeginFinalization()
     {
@@ -188,6 +199,7 @@ internal sealed class ActionHostTransactionJournal : IDisposable
     internal TimeSpan? RemainingReviewTime => timeBudget?.RemainingReviewTime;
     internal CancellationToken ProviderCancellationToken => timeBudget?.CallerToken ?? callerCancellationToken;
     internal CancellationToken ReconciliationToken => timeBudget?.ReconciliationToken ?? CancellationToken.None;
+    internal StateReconciliationTerminal? ReconciliationDeadline => timeBudget?.ReconciliationDeadline;
     internal CancellationToken PhaseToken => timeBudget?.PhaseToken ?? CancellationToken.None;
 
     internal void EnterRecoveryPhase(PublicationRecoveryAction action)
