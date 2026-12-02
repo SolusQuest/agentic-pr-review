@@ -19849,7 +19849,6 @@ function parseManagedPayloadMap(bytes) {
 // src/action-wrapper/launcher/action-source.ts
 var ACTION_PATH = ".github/actions/agentic-pr-review";
 var METADATA_LIMIT = 256 * 1024;
-var TREE_METADATA_LIMIT = 2 * 1024 * 1024;
 var installedFiles = [
   ["action.yml", 64 * 1024],
   ["payload-map.json", 16 * 1024],
@@ -19872,6 +19871,7 @@ async function resolveManaged(request, transport) {
   const { actionRoot, actionRepository, actionRef, signal } = request;
   const mapBytes = Buffer.from(request.mapBytes);
   const version = parseManagedPayloadMap(mapBytes).payload.identity.releaseVersion;
+  const treeMetadataLimit = 2 * 1024 * 1024;
   if (actionRepository !== PAYLOAD_REPOSITORY || !path.isAbsolute(actionRoot) || actionRef !== version && !lowerHex(actionRef, 40)) {
     fail("wrapper_action_source_context_invalid");
   }
@@ -19883,7 +19883,7 @@ async function resolveManaged(request, transport) {
     const treeSha = asRecord(commit?.tree)?.sha;
     if (commit?.sha !== source || !lowerHex(treeSha, 40))
       fail("wrapper_action_source_commit_invalid");
-    const reply = asRecord(await get2(`/git/trees/${treeSha}?recursive=1`, TREE_METADATA_LIMIT));
+    const reply = asRecord(await get2(`/git/trees/${treeSha}?recursive=1`, treeMetadataLimit));
     if (reply?.sha !== treeSha || reply.truncated !== false || !Array.isArray(reply.tree))
       fail("wrapper_action_source_tree_invalid");
     const entries = /* @__PURE__ */ new Map();
@@ -21092,4 +21092,4 @@ void runCompositePreparation(new URL("../../", import.meta.url), "r7-d0").then((
 }, () => {
   process.exitCode = 1;
 });
-// Action source inventory sha256: 288870ce3ea17ab33ded78be8ec7df717bb4b4014c46962fa7ebf338c9f2c22d
+// Action source inventory sha256: 101929ac1e36aa6c70cb3bb09e00888ba6f1f5e7aa50b7129e889b00f0766a3a

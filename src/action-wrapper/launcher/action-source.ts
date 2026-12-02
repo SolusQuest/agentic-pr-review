@@ -16,7 +16,6 @@ import { fail, lowerHex } from './validation.js';
 
 const ACTION_PATH = '.github/actions/agentic-pr-review';
 const METADATA_LIMIT = 256 * 1024;
-const TREE_METADATA_LIMIT = 2 * 1024 * 1024;
 
 // Contents object responses inline <=1 MiB blobs as Base64 with line breaks,
 // including bundled JavaScript. Larger blobs use encoding:none. Bound the
@@ -142,6 +141,7 @@ async function resolveManaged(
   const { actionRoot, actionRepository, actionRef, signal } = request;
   const mapBytes = Buffer.from(request.mapBytes);
   const version = parseManagedPayloadMap(mapBytes).payload.identity.releaseVersion;
+  const treeMetadataLimit = 2 * 1024 * 1024;
   if (
     actionRepository !== PAYLOAD_REPOSITORY ||
     !path.isAbsolute(actionRoot) ||
@@ -160,7 +160,7 @@ async function resolveManaged(
     const treeSha = asRecord(commit?.tree)?.sha;
     if (commit?.sha !== source || !lowerHex(treeSha, 40))
       fail('wrapper_action_source_commit_invalid');
-    const reply = asRecord(await get(`/git/trees/${treeSha}?recursive=1`, TREE_METADATA_LIMIT));
+    const reply = asRecord(await get(`/git/trees/${treeSha}?recursive=1`, treeMetadataLimit));
     if (reply?.sha !== treeSha || reply.truncated !== false || !Array.isArray(reply.tree))
       fail('wrapper_action_source_tree_invalid');
     const entries = new Map<string, Record<string, unknown>>();

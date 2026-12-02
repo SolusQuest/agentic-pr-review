@@ -197,7 +197,6 @@ var MANAGED_PAYLOAD_MAP_MAXIMUM_BYTES = 256 * 1024;
 
 // src/action-wrapper/launcher/action-source.ts
 var METADATA_LIMIT = 256 * 1024;
-var TREE_METADATA_LIMIT = 2 * 1024 * 1024;
 var installedFiles = [
   ["action.yml", 64 * 1024],
   ["payload-map.json", 16 * 1024],
@@ -424,4 +423,4 @@ void runCompositePreparationCleanup().then((code) => {
 }, () => {
   process.exitCode = 1;
 });
-// Action source inventory sha256: 6ae886e86a2e7da99c6de74feeadb93d9afa2b848fbd398d1b834ec3acc80556
+// Action source inventory sha256: 5422077f9cb8dae733685f250b00849bfac7771d76fe825704968a7989e8aa7c
