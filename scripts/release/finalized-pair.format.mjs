@@ -78,6 +78,14 @@ export const INTERNAL7_QUALIFICATION_SCOPE = Object.freeze({
 });
 export function qualificationScopeFor(identity) {
   const version = identity?.releaseVersion;
+  if (version === 'v0.2.0-internal.12') {
+    requireThat(
+      identity.sourceCommit === '610a835ab6a6037cc7a90e7814c6735fa20b4d3d' &&
+        identity.sourceTree === 'dbd78b2f1f3410323962406d34af478e3181f1c2',
+      'qualification_profile_source_drift',
+    );
+    return INTERNAL7_QUALIFICATION_SCOPE;
+  }
   if (version === 'v0.2.0-internal.11') {
     requireThat(
       identity.sourceCommit === 'a571b19136d2c9e2656f13e8014abb2c21e8d896' &&
