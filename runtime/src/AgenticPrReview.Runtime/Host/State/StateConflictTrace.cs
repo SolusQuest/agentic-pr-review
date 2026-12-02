@@ -41,6 +41,8 @@ internal enum StateConflictStage
     IntentOwnership,
     IntentDocument,
     IntentAnchor,
+    IntentAnchorUpload,
+    IntentAnchorReadback,
     IntentPersistence,
     IntentInventory,
     IntentReadback,
@@ -230,7 +232,9 @@ internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
 
     internal void RecordReadback(StateConflictStage stage, string code, StateReconciliationTerminal? terminal)
     {
-        if (terminal == StateReconciliationTerminal.Incomplete)
+        if (terminal == StateReconciliationTerminal.CensusUnstable)
+            Record(stage, StateConflictReason.CensusIncomplete);
+        else if (terminal == StateReconciliationTerminal.Incomplete)
             Record(stage, StateConflictReason.Incomplete);
         else
             RecordCode(stage, code);

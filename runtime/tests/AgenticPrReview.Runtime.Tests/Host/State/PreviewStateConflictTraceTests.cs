@@ -1,3 +1,5 @@
+using AgenticPrReview.Runtime.ActionHost.Authorization;
+using AgenticPrReview.Runtime.Host.Publishing.GitHub.Common;
 using AgenticPrReview.Runtime.Host.Publishing.GitHub.Sticky;
 using AgenticPrReview.Runtime.Host.Publishing.Recovery;
 using AgenticPrReview.Runtime.Host.Publishing.Rendering;
@@ -209,7 +211,7 @@ public sealed class PreviewStateConflictTraceTests
             "success" => StateConflictStage.Unclassified,
             "admission" => StateConflictStage.IntentAdmission,
             "candidate" => StateConflictStage.IntentCandidate,
-            "anchor-upload" => StateConflictStage.IntentAnchor,
+            "anchor-upload" => StateConflictStage.IntentAnchorUpload,
             "intent-upload" => StateConflictStage.IntentPersistence,
             "record-visible" => StateConflictStage.IntentCleanupRecordUnconfirmed,
             _ => StateConflictStage.IntentCleanupTargetUnconfirmed,
@@ -218,6 +220,114 @@ public sealed class PreviewStateConflictTraceTests
         if (scenario == "target-census") Assert.Equal(StateConflictReason.CensusIncomplete, reason);
         Assert.Equal(scenario switch { "success" or "record-visible" => 2, "target-visible" or "target-census" => 1, _ => 0 },
             traced.Deletes);
+    }
+
+    [Theory]
+    [InlineData("transient-skew", 1, true)]
+    [InlineData("persistent-skew", 2, false)]
+    [InlineData("duplicate", 1, false)]
+    [InlineData("incomplete", 1, false)]
+    public async Task RestoredPublicationIntentReconcilesOnlyTransientAnchorCensusSkew(
+        string scenario, int expectedFaults, bool shouldAuthorize)
+    {
+        var first = await RetainedStateTransactionEndToEndTests.CreateFixtureAsync(
+            extraRetentionSeconds: 0, route: ActionHostAuthorizationRoute.WorkflowDispatch);
+        using var firstSupport = first.Support;
+        const long commentId = 700;
+        var predecessor = await RetainedStateTransactionEndToEndTests.AcceptGenerationAsync(first, commentId);
+        Assert.True(PublicationRecoveryService.TryRestoreRendered(predecessor.Publication, out var rendered));
+        var comment = StickyPublicationTestData.Comment(commentId, rendered!.Comment);
+        first.Context.Dispose();
+
+        var next = await RetainedStateTransactionEndToEndTests.RestoreFixtureAsync(first,
+            newWorkflowRun: true, reviewedHeadSha: new string('f', 40));
+        using var nextSupport = next.Support;
+        using var context = next.Context;
+        var publisher = new FakePublisherTransportFactory();
+        publisher.Transport.Enqueue(comment);
+        publisher.Transport.Enqueue(comment);
+        publisher.Transport.Enqueue(comment);
+        publisher.Transport.Read = BoundedGitHubHttpResult<BoundedGitHubIssueComment>.Success(comment);
+        var recovery = new PublicationRecoveryService(new StickyCommentPublisher(publisher));
+        using var superseded = await recovery.ClassifyBeforeProviderAsync(next.Launch.Inputs.GitHubToken!,
+            next.Invocation, next.PublicationScope, context, CancellationToken.None);
+        Assert.Equal(PublicationRecoveryAction.CleanupSupersededRecovery, superseded.Decision.Action);
+        var cleanup = await PublicationRecoveryService.CleanupHistoricalRecoveryRecordsAsync(
+            next.Invocation, context, superseded, CancellationToken.None);
+        Assert.True(cleanup.Completed, cleanup.Code);
+        var candidate = await PersistSyntheticCandidateAsync(next);
+        using var prepared = candidate.Prepared;
+        using var evaluation = await recovery.ClassifyBeforeProviderAsync(next.Launch.Inputs.GitHubToken!,
+            next.Invocation, next.PublicationScope, context, CancellationToken.None);
+        Assert.Equal(PublicationRecoveryAction.ResumeBeforeIntent, evaluation.Decision.Action);
+        Assert.False(evaluation.Decision.AllowsProvider);
+        Assert.Equal(3, publisher.Transport.Lists);
+        Assert.Equal(1, publisher.Transport.Reads);
+
+        var store = next.Store;
+        var before = store.Objects.ToArray();
+        var uploads = store.UploadCalls;
+        var deletes = store.DeleteCalls;
+        OpaqueStoreObjectMetadata? anchor = null;
+        var observations = 0;
+        var faults = 0;
+        store.AfterUpload = (request, call) =>
+        {
+            if (call == uploads + 1)
+                anchor = store.Objects.Single(item => item.Reference.Name == request.Name &&
+                    item.EncryptedObjectDigest == request.EncryptedObjectDigest);
+        };
+        store.ListFault = request =>
+        {
+            if (anchor is null || request.Name != anchor.Reference.Name)
+                return null;
+            observations++;
+            var refusal = scenario switch
+            {
+                "transient-skew" when observations == 1 =>
+                    OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete) with { CountSkew = true },
+                "persistent-skew" =>
+                    OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete) with { CountSkew = true },
+                "duplicate" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Duplicate),
+                "incomplete" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete),
+                _ => null,
+            };
+            if (refusal is not null)
+                faults++;
+            return refusal;
+        };
+
+        var trace = new StateConflictTrace();
+        var result = await PublicationRecoveryPersistence.PersistIntentAndAuthorizeAsync(
+            context, evaluation, CancellationToken.None, trace);
+        using var intent = result.Value;
+        Assert.NotNull(anchor);
+        Assert.Equal(0, publisher.Transport.Creates);
+        Assert.Equal(0, publisher.Transport.Updates);
+        if (!result.Succeeded)
+        {
+            var reason = scenario switch
+            {
+                "persistent-skew" => StateConflictReason.CensusIncomplete,
+                "incomplete" => StateConflictReason.Incomplete,
+                _ => StateConflictReason.Conflict,
+            };
+            Assert.Equal((StateConflictStage.IntentAnchorReadback, reason), trace.Read());
+            Assert.Equal(uploads + 1, store.UploadCalls);
+            Assert.Equal(deletes, store.DeleteCalls);
+            Assert.Equal(before, store.Objects.Remove(anchor!).ToArray());
+        }
+        Assert.Equal(shouldAuthorize, result.Succeeded);
+        Assert.Equal(expectedFaults, faults);
+        if (intent is not null)
+        {
+            // One anchor, one intent and one cleanup marker. Only the intent remains.
+            Assert.Equal(uploads + 3, store.UploadCalls);
+            Assert.Equal(deletes + 2, store.DeleteCalls);
+            Assert.DoesNotContain(anchor!, store.Objects);
+            Assert.Single(store.Objects.Except(before));
+            Assert.Equal(commentId, intent.StickyWriteAuthorization.PreviousTarget!.CommentId);
+        }
     }
 
     [Theory]

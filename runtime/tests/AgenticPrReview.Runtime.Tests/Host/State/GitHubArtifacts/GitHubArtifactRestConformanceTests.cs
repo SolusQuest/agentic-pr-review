@@ -446,6 +446,7 @@ public sealed class GitHubArtifactRestConformanceTests
         Assert.Equal((OpaqueStoreFailure)expected, result.Failure);
         Assert.False(result.Complete);
         Assert.Empty(result.Objects);
+        Assert.Equal(fault == "permanent-count-skew", result.CountSkew);
         transport.AssertComplete();
     }
 

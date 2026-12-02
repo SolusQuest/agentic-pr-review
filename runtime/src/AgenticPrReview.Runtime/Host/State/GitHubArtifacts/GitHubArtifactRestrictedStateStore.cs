@@ -45,8 +45,10 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
                 rest.InvalidateLists();
                 operation.CheckStart();
                 Incomplete(pagesRemaining > 0);
-                return await ReadCensusAsync().ConfigureAwait(false) ??
-                    throw new ArtifactTransportException(OpaqueStoreFailure.Incomplete);
+                var rescanned = await ReadCensusAsync().ConfigureAwait(false);
+                if (rescanned is not null) return rescanned;
+                rest.InvalidateLists();
+                return OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete) with { CountSkew = true };
             }
             catch
             {
