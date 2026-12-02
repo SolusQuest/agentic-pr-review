@@ -1477,6 +1477,7 @@ internal sealed class ActionHostCoordinator
         {
             admittedAcceptance.Resolve(
                 StateOwnerResolution(acceptedResult.Code));
+            conflictTrace?.AttributeReconciliationCancellation(journal.ReconciliationDeadline);
             return StateFailure(launch, conflictTrace, StateConflictStage.AcceptancePersistence,
                 acceptedResult.Code, AcceptancePersistenceStatus(acceptedResult.Code), StateReconciliationStage.AcceptanceReceipt);
         }

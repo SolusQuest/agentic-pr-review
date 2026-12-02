@@ -80,6 +80,17 @@ internal sealed class ActionHostTimeBudget : TimeProvider, IStateReconciliationD
         }
     }
     public CancellationToken ReconciliationToken { get { ObserveTime(); return reconciliation.Token; } }
+    internal StateReconciliationTerminal? ReconciliationDeadline
+    {
+        get
+        {
+            ObserveTime();
+            if (hard.IsCancellationRequested) return StateReconciliationTerminal.HostDeadline;
+            return finalization.IsCancellationRequested
+                ? StateReconciliationTerminal.FinalizationDeadline
+                : null;
+        }
+    }
 
     internal void BeginFinalization()
     {
@@ -188,6 +199,7 @@ internal sealed class ActionHostTransactionJournal : IDisposable
     internal TimeSpan? RemainingReviewTime => timeBudget?.RemainingReviewTime;
     internal CancellationToken ProviderCancellationToken => timeBudget?.CallerToken ?? callerCancellationToken;
     internal CancellationToken ReconciliationToken => timeBudget?.ReconciliationToken ?? CancellationToken.None;
+    internal StateReconciliationTerminal? ReconciliationDeadline => timeBudget?.ReconciliationDeadline;
     internal CancellationToken PhaseToken => timeBudget?.PhaseToken ?? CancellationToken.None;
 
     internal void EnterRecoveryPhase(PublicationRecoveryAction action)

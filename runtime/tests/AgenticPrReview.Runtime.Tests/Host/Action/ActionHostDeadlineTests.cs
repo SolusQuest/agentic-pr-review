@@ -26,11 +26,13 @@ public sealed class ActionHostDeadlineTests
         var operation = Task.Delay(Timeout.InfiniteTimeSpan, token);
         clock.Advance(TimeSpan.FromMinutes(8) - TimeSpan.FromSeconds(1));
         Assert.False(token.IsCancellationRequested);
+        Assert.Null(journal.ReconciliationDeadline);
         Assert.Equal(TimeSpan.FromSeconds(1), journal.RemainingReviewTime);
         journal.EnterRecoveryPhase((PublicationRecoveryAction)action);
         clock.Advance(TimeSpan.FromSeconds(1));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation);
         Assert.True(journal.ReconciliationToken.IsCancellationRequested);
+        Assert.Equal(StateReconciliationTerminal.FinalizationDeadline, journal.ReconciliationDeadline);
         Assert.Equal(TimeSpan.Zero, journal.RemainingReviewTime);
         Assert.False(journal.TryBeginBusinessOperation(ActionHostOperationKind.Recovery, default, out _, allowReconciliation: true));
     }
@@ -66,6 +68,7 @@ public sealed class ActionHostDeadlineTests
         Assert.False(budget.ReconciliationToken.IsCancellationRequested);
         clock.Advance(TimeSpan.FromMinutes(1));
         Assert.True(budget.ReconciliationToken.IsCancellationRequested);
+        Assert.Equal(StateReconciliationTerminal.HostDeadline, journal.ReconciliationDeadline);
         Assert.False(journal.TryBeginBusinessOperation(ActionHostOperationKind.Acceptance, default, out _, allowReconciliation: true));
     }
 
