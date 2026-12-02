@@ -2090,9 +2090,9 @@ var require_dispatcher_base = __commonJS({
       }
       close(callback) {
         if (callback === void 0) {
-          return new Promise((resolve2, reject) => {
+          return new Promise((resolve, reject) => {
             this.close((err, data) => {
-              return err ? reject(err) : resolve2(data);
+              return err ? reject(err) : resolve(data);
             });
           });
         }
@@ -2130,12 +2130,12 @@ var require_dispatcher_base = __commonJS({
           err = null;
         }
         if (callback === void 0) {
-          return new Promise((resolve2, reject) => {
+          return new Promise((resolve, reject) => {
             this.destroy(err, (err2, data) => {
               return err2 ? (
                 /* istanbul ignore next: should never error */
                 reject(err2)
-              ) : resolve2(data);
+              ) : resolve(data);
             });
           });
         }
@@ -4402,8 +4402,8 @@ var require_util2 = __commonJS({
     function createDeferredPromise() {
       let res;
       let rej;
-      const promise = new Promise((resolve2, reject) => {
-        res = resolve2;
+      const promise = new Promise((resolve, reject) => {
+        res = resolve;
         rej = reject;
       });
       return { promise, resolve: res, reject: rej };
@@ -6582,12 +6582,12 @@ upgrade: ${upgrade}\r
           cb();
         }
       }
-      const waitForDrain = () => new Promise((resolve2, reject) => {
+      const waitForDrain = () => new Promise((resolve, reject) => {
         assert(callback === null);
         if (socket[kError]) {
           reject(socket[kError]);
         } else {
-          callback = resolve2;
+          callback = resolve;
         }
       });
       socket.on("close", onDrain).on("drain", onDrain);
@@ -7224,12 +7224,12 @@ var require_client_h2 = __commonJS({
           cb();
         }
       }
-      const waitForDrain = () => new Promise((resolve2, reject) => {
+      const waitForDrain = () => new Promise((resolve, reject) => {
         assert(callback === null);
         if (socket[kError]) {
           reject(socket[kError]);
         } else {
-          callback = resolve2;
+          callback = resolve;
         }
       });
       h2stream.on("close", onDrain).on("drain", onDrain);
@@ -7707,16 +7707,16 @@ var require_client = __commonJS({
         return this[kNeedDrain] < 2;
       }
       async [kClose]() {
-        return new Promise((resolve2) => {
+        return new Promise((resolve) => {
           if (this[kSize]) {
-            this[kClosedResolve] = resolve2;
+            this[kClosedResolve] = resolve;
           } else {
-            resolve2(null);
+            resolve(null);
           }
         });
       }
       async [kDestroy](err) {
-        return new Promise((resolve2) => {
+        return new Promise((resolve) => {
           const requests = this[kQueue].splice(this[kPendingIdx]);
           for (let i = 0; i < requests.length; i++) {
             const request = requests[i];
@@ -7727,7 +7727,7 @@ var require_client = __commonJS({
               this[kClosedResolve]();
               this[kClosedResolve] = null;
             }
-            resolve2(null);
+            resolve(null);
           };
           if (this[kHTTPContext]) {
             this[kHTTPContext].destroy(err, callback);
@@ -7778,7 +7778,7 @@ var require_client = __commonJS({
         });
       }
       try {
-        const socket = await new Promise((resolve2, reject) => {
+        const socket = await new Promise((resolve, reject) => {
           client[kConnector]({
             host,
             hostname,
@@ -7790,7 +7790,7 @@ var require_client = __commonJS({
             if (err) {
               reject(err);
             } else {
-              resolve2(socket2);
+              resolve(socket2);
             }
           });
         });
@@ -8126,8 +8126,8 @@ var require_pool_base = __commonJS({
         if (this[kQueue].isEmpty()) {
           await Promise.all(this[kClients].map((c) => c.close()));
         } else {
-          await new Promise((resolve2) => {
-            this[kClosedResolve] = resolve2;
+          await new Promise((resolve) => {
+            this[kClosedResolve] = resolve;
           });
         }
       }
@@ -9342,7 +9342,7 @@ var require_readable = __commonJS({
         if (this._readableState.closeEmitted) {
           return null;
         }
-        return await new Promise((resolve2, reject) => {
+        return await new Promise((resolve, reject) => {
           if (this[kContentLength] > limit) {
             this.destroy(new AbortError());
           }
@@ -9355,7 +9355,7 @@ var require_readable = __commonJS({
             if (signal?.aborted) {
               reject(signal.reason ?? new AbortError());
             } else {
-              resolve2(null);
+              resolve(null);
             }
           }).on("error", noop).on("data", function(chunk) {
             limit -= chunk.length;
@@ -9374,7 +9374,7 @@ var require_readable = __commonJS({
     }
     async function consume(stream, type) {
       assert(!stream[kConsume]);
-      return new Promise((resolve2, reject) => {
+      return new Promise((resolve, reject) => {
         if (isUnusable(stream)) {
           const rState = stream._readableState;
           if (rState.destroyed && rState.closeEmitted === false) {
@@ -9391,7 +9391,7 @@ var require_readable = __commonJS({
             stream[kConsume] = {
               type,
               stream,
-              resolve: resolve2,
+              resolve,
               reject,
               length: 0,
               body: []
@@ -9461,18 +9461,18 @@ var require_readable = __commonJS({
       return buffer;
     }
     function consumeEnd(consume2) {
-      const { type, body, resolve: resolve2, stream, length } = consume2;
+      const { type, body, resolve, stream, length } = consume2;
       try {
         if (type === "text") {
-          resolve2(chunksDecode(body, length));
+          resolve(chunksDecode(body, length));
         } else if (type === "json") {
-          resolve2(JSON.parse(chunksDecode(body, length)));
+          resolve(JSON.parse(chunksDecode(body, length)));
         } else if (type === "arrayBuffer") {
-          resolve2(chunksConcat(body, length).buffer);
+          resolve(chunksConcat(body, length).buffer);
         } else if (type === "blob") {
-          resolve2(new Blob(body, { type: stream[kContentType] }));
+          resolve(new Blob(body, { type: stream[kContentType] }));
         } else if (type === "bytes") {
-          resolve2(chunksConcat(body, length));
+          resolve(chunksConcat(body, length));
         }
         consumeFinish(consume2);
       } catch (err) {
@@ -9729,9 +9729,9 @@ var require_api_request = __commonJS({
     };
     function request(opts, callback) {
       if (callback === void 0) {
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve, reject) => {
           request.call(this, opts, (err, data) => {
-            return err ? reject(err) : resolve2(data);
+            return err ? reject(err) : resolve(data);
           });
         });
       }
@@ -9954,9 +9954,9 @@ var require_api_stream = __commonJS({
     };
     function stream(opts, factory, callback) {
       if (callback === void 0) {
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve, reject) => {
           stream.call(this, opts, factory, (err, data) => {
-            return err ? reject(err) : resolve2(data);
+            return err ? reject(err) : resolve(data);
           });
         });
       }
@@ -10241,9 +10241,9 @@ var require_api_upgrade = __commonJS({
     };
     function upgrade(opts, callback) {
       if (callback === void 0) {
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve, reject) => {
           upgrade.call(this, opts, (err, data) => {
-            return err ? reject(err) : resolve2(data);
+            return err ? reject(err) : resolve(data);
           });
         });
       }
@@ -10335,9 +10335,9 @@ var require_api_connect = __commonJS({
     };
     function connect(opts, callback) {
       if (callback === void 0) {
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve, reject) => {
           connect.call(this, opts, (err, data) => {
-            return err ? reject(err) : resolve2(data);
+            return err ? reject(err) : resolve(data);
           });
         });
       }
@@ -11564,16 +11564,16 @@ var require_dns = __commonJS({
       setRecords(origin, addresses) {
         const timestamp = Date.now();
         const records = { records: { 4: null, 6: null } };
-        for (const record2 of addresses) {
-          record2.timestamp = timestamp;
-          if (typeof record2.ttl === "number") {
-            record2.ttl = Math.min(record2.ttl, this.#maxTTL);
+        for (const record of addresses) {
+          record.timestamp = timestamp;
+          if (typeof record.ttl === "number") {
+            record.ttl = Math.min(record.ttl, this.#maxTTL);
           } else {
-            record2.ttl = this.#maxTTL;
+            record.ttl = this.#maxTTL;
           }
-          const familyRecords = records.records[record2.family] ?? { ips: [] };
-          familyRecords.ips.push(record2);
-          records.records[record2.family] = familyRecords;
+          const familyRecords = records.records[record.family] ?? { ips: [] };
+          familyRecords.ips.push(record);
+          records.records[record.family] = familyRecords;
         }
         this.#records.set(origin.hostname, records);
       }
@@ -14199,7 +14199,7 @@ var require_fetch = __commonJS({
       function dispatch({ body }) {
         const url = requestCurrentURL(request);
         const agent = fetchParams.controller.dispatcher;
-        return new Promise((resolve2, reject) => agent.dispatch(
+        return new Promise((resolve, reject) => agent.dispatch(
           {
             path: url.pathname + url.search,
             origin: url.origin,
@@ -14275,7 +14275,7 @@ var require_fetch = __commonJS({
                 }
               }
               const onError = this.onError.bind(this);
-              resolve2({
+              resolve({
                 status,
                 statusText,
                 headersList,
@@ -14321,7 +14321,7 @@ var require_fetch = __commonJS({
               for (let i = 0; i < rawHeaders.length; i += 2) {
                 headersList.append(bufferToLowerCasedHeaderName(rawHeaders[i]), rawHeaders[i + 1].toString("latin1"), true);
               }
-              resolve2({
+              resolve({
                 status,
                 statusText: STATUS_CODES[status],
                 headersList,
@@ -17997,8 +17997,8 @@ var require_util8 = __commonJS({
       return true;
     }
     function delay(ms) {
-      return new Promise((resolve2) => {
-        setTimeout(resolve2, ms).unref();
+      return new Promise((resolve) => {
+        setTimeout(resolve, ms).unref();
       });
     }
     module.exports = {
@@ -19198,13 +19198,13 @@ function buildDiscriminator(value) {
 }
 function exactRecord(value, expectedKeys, code = "wrapper_document_invalid") {
   if (value === null || typeof value !== "object" || Array.isArray(value)) fail(code);
-  const record2 = value;
-  const actual = Object.keys(record2).sort();
+  const record = value;
+  const actual = Object.keys(record).sort();
   const expected = [...expectedKeys].sort();
   if (actual.length !== expected.length || actual.some((key, index) => key !== expected[index])) {
     fail(code);
   }
-  return record2;
+  return record;
 }
 function isWorkflowPresentationText(value, maximumBytes) {
   return boundedStructure(value, maximumBytes) && !value.includes("::") && !/%0a/iu.test(value) && !/%0d/iu.test(value);
@@ -19392,11 +19392,6 @@ function parseManagedPayloadMap(bytes) {
 // src/action-wrapper/launcher/action-source.ts
 var ACTION_PATH = ".github/actions/agentic-pr-review";
 var METADATA_LIMIT = 256 * 1024;
-var MANAGED_MAP_METADATA_LIMIT = 512 * 1024;
-function metadataMaximum(fileBytes) {
-  const inlineContentLimit = 1024 * 1024;
-  return fileBytes <= inlineContentLimit ? Math.max(METADATA_LIMIT, 2 * fileBytes) : METADATA_LIMIT;
-}
 var installedFiles = [
   ["action.yml", 64 * 1024],
   ["payload-map.json", 16 * 1024],
@@ -19413,100 +19408,120 @@ var managedInstalledFiles = [
   ["internal/dist/cleanup.js", 8 * 1024 * 1024]
 ];
 async function resolveInstalledManagedActionSource(request) {
-  return resolve(
-    request,
-    (url, options, callback) => httpsRequest(url, options, callback),
-    parseManagedPayloadMap,
-    true
-  );
+  return resolveManaged(request, (url, options, callback) => httpsRequest(url, options, callback));
 }
-async function resolve(request, transport, parseMap, managed) {
+async function resolveManaged(request, transport) {
   const { actionRoot, actionRepository, actionRef, signal } = request;
   const mapBytes = Buffer.from(request.mapBytes);
-  const map = parseMap(mapBytes);
-  if (actionRepository !== PAYLOAD_REPOSITORY || !path.isAbsolute(actionRoot) || actionRef !== map.payload.identity.releaseVersion && !lowerHex(actionRef, 40)) {
-    fail("wrapper_action_source_invalid");
+  const version = parseManagedPayloadMap(mapBytes).payload.identity.releaseVersion;
+  const treeMetadataLimit = 2 * 1024 * 1024;
+  if (actionRepository !== PAYLOAD_REPOSITORY || !path.isAbsolute(actionRoot) || actionRef !== version && !lowerHex(actionRef, 40)) {
+    fail("wrapper_action_source_context_invalid");
   }
   try {
-    signal.throwIfAborted();
-    const source = lowerHex(actionRef, 40) ? actionRef : record(
-      await metadata(
-        `/commits/${map.payload.identity.releaseVersion}`,
-        "application/vnd.github+json",
-        transport,
-        signal
-      )
-    ).sha;
-    if (!lowerHex(source, 40)) fail("wrapper_action_source_invalid");
-    const selectedFiles = managed ? managedInstalledFiles : installedFiles;
-    for (const [relative, nativeMaximum] of selectedFiles) {
-      const managedMap = managed && relative === "payload-map.json";
-      const maximum = managedMap ? MANAGED_PAYLOAD_MAP_MAXIMUM_BYTES : nativeMaximum;
-      const bytes = relative === "payload-map.json" ? mapBytes : await readBoundedFile(path.join(actionRoot, relative), maximum);
-      if (bytes.length > maximum) fail("wrapper_action_source_invalid");
-      signal.throwIfAborted();
-      const info = record(
-        await metadata(
-          `/contents/${ACTION_PATH}/${relative}?ref=${source}`,
-          "application/vnd.github.object+json",
-          transport,
-          signal,
-          managedMap ? MANAGED_MAP_METADATA_LIMIT : metadataMaximum(bytes.length)
-        )
-      );
-      const blobSha = createHash2("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
-      if (info.type !== "file" || info.path !== `${ACTION_PATH}/${relative}` || info.size !== bytes.length || info.sha !== blobSha) {
-        fail("wrapper_action_source_invalid");
-      }
+    const get = (route, maximum) => metadata(route, "application/vnd.github+json", transport, signal, maximum);
+    const source = lowerHex(actionRef, 40) ? actionRef : asRecord(await get(`/commits/${version}`))?.sha;
+    if (!lowerHex(source, 40)) fail("wrapper_action_source_commit_invalid");
+    const commit = asRecord(await get(`/git/commits/${source}`));
+    const treeSha = asRecord(commit?.tree)?.sha;
+    if (commit?.sha !== source || !lowerHex(treeSha, 40))
+      fail("wrapper_action_source_commit_invalid");
+    const reply = asRecord(await get(`/git/trees/${treeSha}?recursive=1`, treeMetadataLimit));
+    if (reply?.sha !== treeSha || reply.truncated !== false || !Array.isArray(reply.tree))
+      fail("wrapper_action_source_tree_invalid");
+    const entries = /* @__PURE__ */ new Map();
+    for (const raw of reply.tree) {
+      const entry = asRecord(raw);
+      if (typeof entry?.path !== "string" || entries.has(entry.path))
+        fail("wrapper_action_source_tree_invalid");
+      entries.set(entry.path, entry);
     }
+    for (const [relative, maximum] of managedInstalledFiles) {
+      signal.throwIfAborted();
+      const entry = entries.get(`${ACTION_PATH}/${relative}`);
+      if (entry?.type !== "blob" || entry.mode !== "100644" || !lowerHex(entry.sha, 40))
+        fail("wrapper_action_source_tree_invalid");
+      const bytes = await installedBytes(actionRoot, relative, maximum, mapBytes);
+      if (entry.size !== bytes.length || entry.sha !== gitBlobSha(bytes))
+        fail("wrapper_action_source_blob_mismatch");
+    }
+    signal.throwIfAborted();
     return source;
-  } catch {
-    return fail(signal.aborted ? "wrapper_payload_cancelled" : "wrapper_action_source_invalid");
+  } catch (error2) {
+    if (signal.aborted) fail("wrapper_payload_cancelled");
+    throw error2;
   }
+}
+async function installedBytes(root, relative, maximum, mapBytes) {
+  try {
+    return relative === "payload-map.json" ? mapBytes : await readBoundedFile(path.join(root, relative), maximum);
+  } catch {
+    fail("wrapper_action_source_local_invalid");
+  }
+}
+function gitBlobSha(bytes) {
+  return createHash2("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
 async function metadata(route, accept, transport, signal, maximum = METADATA_LIMIT) {
   signal.throwIfAborted();
-  const response = await new Promise((resolveResponse, reject) => {
-    const outgoing = transport(
-      new URL(`https://api.github.com/repos/${PAYLOAD_REPOSITORY}${route}`),
-      {
-        method: "GET",
-        agent: false,
-        signal,
-        headers: {
-          "User-Agent": "agentic-pr-review-action-source",
-          Accept: accept,
-          "X-GitHub-Api-Version": "2022-11-28"
-        }
-      },
-      resolveResponse
-    );
-    outgoing.once("error", reject);
-    outgoing.end();
-  });
+  const response = await new Promise(
+    (resolveResponse, reject) => {
+      const outgoing = transport(
+        new URL(`https://api.github.com/repos/${PAYLOAD_REPOSITORY}${route}`),
+        {
+          method: "GET",
+          agent: false,
+          signal,
+          headers: {
+            "User-Agent": "agentic-pr-review-action-source",
+            Accept: accept,
+            "X-GitHub-Api-Version": "2022-11-28"
+          }
+        },
+        resolveResponse
+      );
+      outgoing.once("error", reject);
+      outgoing.end();
+    }
+  ).catch(() => fail("wrapper_action_source_metadata_transport_failed"));
   try {
+    const status = response.statusCode;
+    if (status !== 200) {
+      if (status === 429 || status === 403 && (response.headers["x-ratelimit-remaining"] === "0" || response.headers["retry-after"] !== void 0))
+        fail("wrapper_action_source_metadata_rate_limited");
+      if (status === 408 || status !== void 0 && status >= 500 && status <= 599)
+        fail("wrapper_action_source_metadata_unavailable");
+      fail("wrapper_action_source_metadata_refused");
+    }
     const declared = response.headers["content-length"];
-    if (response.statusCode !== 200 || response.headers.link !== void 0 || response.headers["content-encoding"] !== void 0 && response.headers["content-encoding"] !== "identity" || declared !== void 0 && (!/^[1-9][0-9]*$/u.test(declared) || Number(declared) > maximum)) {
-      fail("wrapper_action_source_invalid");
+    if (response.headers.link !== void 0 || response.headers["content-encoding"] !== void 0 && response.headers["content-encoding"] !== "identity" || declared !== void 0 && (!/^[1-9][0-9]*$/u.test(declared) || Number(declared) > maximum)) {
+      fail("wrapper_action_source_metadata_invalid");
     }
     const chunks = [];
     let size = 0;
-    for await (const value of response) {
-      const bytes = Buffer.from(value);
-      size += bytes.length;
-      if (size > maximum) fail("wrapper_action_source_invalid");
-      chunks.push(bytes);
+    try {
+      for await (const value of response) {
+        const bytes = Buffer.from(value);
+        size += bytes.length;
+        if (size > maximum) break;
+        chunks.push(bytes);
+      }
+    } catch {
+      fail("wrapper_action_source_metadata_transport_failed");
     }
-    if (!response.complete || size === 0) fail("wrapper_action_source_invalid");
-    return parseStrictJson(Buffer.concat(chunks, size), maximum);
+    if (size > maximum || size === 0) fail("wrapper_action_source_metadata_invalid");
+    if (!response.complete) fail("wrapper_action_source_metadata_transport_failed");
+    try {
+      return parseStrictJson(Buffer.concat(chunks, size), maximum);
+    } catch {
+      fail("wrapper_action_source_metadata_invalid");
+    }
   } finally {
     response.destroy();
   }
 }
-function record(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value))
-    fail("wrapper_action_source_invalid");
-  return value;
+function asRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
 }
 
 // src/action-wrapper/launcher/managed-scratch-owner.ts
@@ -20247,14 +20262,14 @@ async function validateManagedLoadingConfiguration(lease) {
     const bytes = Buffer.alloc(config.member.size);
     let offset = 0;
     while (offset < bytes.length) {
-      const bytesRead = await new Promise((resolve2, reject) => {
+      const bytesRead = await new Promise((resolve, reject) => {
         read(
           config.fd,
           bytes,
           offset,
           bytes.length - offset,
           offset,
-          (error2, count) => error2 ? reject(error2) : resolve2(count)
+          (error2, count) => error2 ? reject(error2) : resolve(count)
         );
       });
       if (!bytesRead) fail("wrapper_managed_loading_config_invalid");
@@ -20262,17 +20277,17 @@ async function validateManagedLoadingConfiguration(lease) {
     }
     if (createHash4("sha256").update(bytes).digest("hex") !== config.member.sha256)
       fail("wrapper_managed_loading_config_invalid");
-    const record2 = (value) => {
+    const record = (value) => {
       if (value === null || typeof value !== "object" || Array.isArray(value))
         fail("wrapper_managed_loading_config_invalid");
       return value;
     };
-    const root = record2(parseStrictJson(bytes, MAXIMUM_CONFIGURATION_BYTES));
-    const options = record2(root.runtimeOptions);
-    const framework = record2(options.framework);
+    const root = record(parseStrictJson(bytes, MAXIMUM_CONFIGURATION_BYTES));
+    const options = record(root.runtimeOptions);
+    const framework = record(options.framework);
     if (Object.keys(root).some((key) => key !== "runtimeOptions") || Object.keys(options).some((key) => !["tfm", "framework", "configProperties"].includes(key)) || options.tfm !== "net10.0" || Object.keys(framework).some((key) => !["name", "version"].includes(key)) || framework.name !== "Microsoft.NETCore.App" || framework.version !== "10.0.9")
       fail("wrapper_managed_loading_config_invalid");
-    const properties = options.configProperties === void 0 ? {} : record2(options.configProperties);
+    const properties = options.configProperties === void 0 ? {} : record(options.configProperties);
     const allowed = /* @__PURE__ */ new Set([
       "System.Reflection.Metadata.MetadataUpdater.IsSupported",
       "System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization",
@@ -20889,8 +20904,8 @@ var UploadOperations = class {
       return reply;
     if (signal.aborted) return { ...reply, failure: "cancelled" };
     let finish;
-    this.active = new Promise((resolve2) => {
-      finish = resolve2;
+    this.active = new Promise((resolve) => {
+      finish = resolve;
     });
     const release = () => {
       this.active = void 0;
@@ -20966,9 +20981,9 @@ var UploadOperations = class {
       try {
         const settled = await Promise.race([
           this.active.then(() => true),
-          new Promise((resolve2) => {
+          new Promise((resolve) => {
             timer = setTimeout(
-              () => resolve2(false),
+              () => resolve(false),
               Math.max(0, timeoutMs - (performance2.now() - started))
             );
           })
@@ -20994,7 +21009,7 @@ import { spawn } from "node:child_process";
 import { finished } from "node:stream/promises";
 async function readUploadFrame(stream, signal) {
   if (signal.aborted) throw new Error("upload_frame_cancelled");
-  return await new Promise((resolve2, reject) => {
+  return await new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     let expected;
@@ -21033,7 +21048,7 @@ async function readUploadFrame(stream, signal) {
         const result = decodeUploadJson(Buffer.concat(chunks, size).subarray(4));
         finished3 = true;
         cleanup();
-        resolve2(result);
+        resolve(result);
       } catch {
         fail2();
       }
@@ -21103,8 +21118,8 @@ var SdkProcessOwner = class {
       return refused();
     }
     let resolveTermination;
-    const termination = new Promise((resolve2) => {
-      resolveTermination = resolve2;
+    const termination = new Promise((resolve) => {
+      resolveTermination = resolve;
     });
     this.active = termination;
     let dispatched = false;
@@ -21215,8 +21230,8 @@ async function bounded(promise, milliseconds, fallback) {
   try {
     return await Promise.race([
       promise,
-      new Promise((resolve2) => {
-        timer = setTimeout(() => resolve2(fallback), Math.max(0, milliseconds));
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(fallback), Math.max(0, milliseconds));
       })
     ]);
   } finally {
@@ -21384,12 +21399,12 @@ async function startUploadRuntime(input) {
   };
 }
 function listen(server, endpoint) {
-  return new Promise((resolve2, reject) => {
+  return new Promise((resolve, reject) => {
     const onError = () => reject(new Error("wrapper_bridge_invalid"));
     server.once("error", onError);
     server.listen(endpoint, () => {
       server.off("error", onError);
-      resolve2();
+      resolve();
     });
   });
 }
@@ -21398,12 +21413,12 @@ async function stopAndDrain(server, sockets) {
     for (const socket of sockets) socket.destroy();
     return;
   }
-  const closed = new Promise((resolve2) => server.close(() => resolve2()));
+  const closed = new Promise((resolve) => server.close(() => resolve()));
   let timer;
-  const forced = new Promise((resolve2) => {
+  const forced = new Promise((resolve) => {
     timer = setTimeout(() => {
       for (const socket of sockets) socket.destroy();
-      resolve2();
+      resolve();
     }, CONNECTION_DRAIN_MS);
   });
   await Promise.race([closed, forced]);
@@ -22220,13 +22235,13 @@ async function runProcess(request, launch) {
   const unconfirmedPromise = new Promise((_resolve, reject) => {
     rejectUnconfirmed = reject;
   });
-  const closePromise = new Promise((resolve2) => {
+  const closePromise = new Promise((resolve) => {
     child2.once("close", (code, signal) => {
       closeObserved = true;
       if (diagnostic) {
         closeOutcome = signal !== null ? signal === "SIGTERM" ? "sigterm" : signal === "SIGKILL" ? "sigkill" : signal === "SIGINT" ? "sigint" : "other-signal" : code === 0 ? "exit-zero" : code === 1 ? "exit-one" : code === 2 ? "exit-two" : code === null ? "unknown" : "exit-other";
       }
-      resolve2({ code, signal });
+      resolve({ code, signal });
     });
   });
   let rejectProcessError;
@@ -22599,12 +22614,12 @@ function encodeFrame(document) {
 async function writePrivateLaunchFrame(stream, document) {
   const frame = encodeFrame(document);
   const completion = finished2(stream);
-  const writing = new Promise((resolve2, reject) => {
+  const writing = new Promise((resolve, reject) => {
     try {
       stream.write(frame, (error2) => {
         frame.fill(0);
         if (error2) reject(error2);
-        else resolve2();
+        else resolve();
       });
     } catch (error2) {
       frame.fill(0);
@@ -22758,7 +22773,7 @@ var OfficialCallTracker = class {
       const settled = await within(Promise.all([...this.active]), remaining);
       if (!settled) return false;
     }
-    await new Promise((resolve2) => setImmediate(resolve2));
+    await new Promise((resolve) => setImmediate(resolve));
     return this.active.size === 0 && process.stdout.write === this.stdoutWrite && process.stderr.write === this.stderrWrite;
   }
   track(promise) {
@@ -22789,8 +22804,8 @@ async function within(promise, timeoutMs) {
   try {
     return await Promise.race([
       promise.then(() => true),
-      new Promise((resolve2) => {
-        timer = setTimeout(() => resolve2(false), timeoutMs);
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
       })
     ]);
   } finally {
@@ -23051,11 +23066,11 @@ import { EOL as EOL3 } from "os";
 import { constants as constants7, promises } from "fs";
 var __awaiter = function(thisArg, _arguments, P, generator) {
   function adopt(value) {
-    return value instanceof P ? value : new P(function(resolve2) {
-      resolve2(value);
+    return value instanceof P ? value : new P(function(resolve) {
+      resolve(value);
     });
   }
-  return new (P || (P = Promise))(function(resolve2, reject) {
+  return new (P || (P = Promise))(function(resolve, reject) {
     function fulfilled(value) {
       try {
         step(generator.next(value));
@@ -23071,7 +23086,7 @@ var __awaiter = function(thisArg, _arguments, P, generator) {
       }
     }
     function step(result) {
-      result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+      result.done ? resolve(result.value) : adopt(result.value).then(fulfilled, rejected);
     }
     step((generator = generator.apply(thisArg, _arguments || [])).next());
   });
@@ -23839,4 +23854,4 @@ void runProductionActionWrapper(new URL("../../", import.meta.url), WRAPPER_BUIL
     process.exitCode = 1;
   }
 );
-// Action source inventory sha256: 4cc3c05a16d0a02479cea8ccb2cd89446d7e9e90d2a3ee3aed431a96c51ab45d
+// Action source inventory sha256: 5bbafba4332ee84cf3346de3a2657d8905ef6ecd725269a97e4bcceb9dceed0d

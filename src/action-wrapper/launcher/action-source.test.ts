@@ -1,21 +1,15 @@
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer, request as httpRequest, type Server } from 'node:http';
+import type { ClientRequest, IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  createRepositoryTestActionSourceResolver,
-  createRepositoryTestManagedActionSourceResolver,
-} from './action-source.js';
+import { createRepositoryTestActionSourceResolver } from './action-source.js';
 
-const roots: string[] = [],
-  servers: Server[] = [];
+const roots: string[] = [];
 afterEach(async () => {
-  for (const server of servers.splice(0)) {
-    server.closeAllConnections();
-    await new Promise<void>((done) => server.close(() => done()));
-  }
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 async function fixture(
@@ -23,7 +17,6 @@ async function fixture(
   largeBundle = false,
   defaultBundleMediaType = false,
   inlineBundleBytes?: number,
-  managed = false,
 ) {
   const root = await mkdtemp(path.join(tmpdir(), 'apr-action-t-'));
   roots.push(root);
@@ -39,9 +32,8 @@ async function fixture(
       workflowCommit: 'c'.repeat(40),
     },
     payload: {
-      formatVersion: managed ? 'managed-v1' : 1,
-      archiveName:
-        'agentic-pr-review-' + version + '-linux-x64' + (managed ? '-managed' : '') + '.tar.gz',
+      formatVersion: 1,
+      archiveName: 'agentic-pr-review-' + version + '-linux-x64.tar.gz',
       archiveSize: 128,
       archiveSha256: 'f'.repeat(64),
       identity: {
@@ -52,23 +44,21 @@ async function fixture(
         buildId,
         informationalVersion: version + '+build.' + buildId,
       },
-      members: managed
-        ? [{ path: 'agentic-pr-review/manifest.json', mode: 420, size: 1, sha256: 'f'.repeat(64) }]
-        : [
-            {
-              path: 'agentic-pr-review/agentic-pr-review',
-              mode: 493,
-              size: 1,
-              sha256: 'f'.repeat(64),
-            },
-            { path: 'agentic-pr-review/manifest.json', mode: 420, size: 1, sha256: 'f'.repeat(64) },
-            {
-              path: 'agentic-pr-review/THIRD-PARTY-NOTICES.txt',
-              mode: 420,
-              size: 1,
-              sha256: 'f'.repeat(64),
-            },
-          ],
+      members: [
+        {
+          path: 'agentic-pr-review/agentic-pr-review',
+          mode: 493,
+          size: 1,
+          sha256: 'f'.repeat(64),
+        },
+        { path: 'agentic-pr-review/manifest.json', mode: 420, size: 1, sha256: 'f'.repeat(64) },
+        {
+          path: 'agentic-pr-review/THIRD-PARTY-NOTICES.txt',
+          mode: 420,
+          size: 1,
+          sha256: 'f'.repeat(64),
+        },
+      ],
     },
   };
   const mapBytes = Buffer.from(JSON.stringify(map));
@@ -80,101 +70,88 @@ async function fixture(
   const files: Record<string, Buffer> = {
     'action.yml': Buffer.from('metadata\n'),
     'payload-map.json': mapBytes,
-    ...(managed
-      ? {
-          'internal/action.yml': Buffer.from('launch metadata\n'),
-          'internal/prepare/action.yml': Buffer.from('prepare metadata\n'),
-          'internal/dist/index.js': bundle,
-          'internal/dist/sdk-upload.js': Buffer.alloc(2 * 1024 * 1024, 'x'),
-          'internal/dist/prepare.js': Buffer.alloc(869_949, 'x'),
-          'internal/dist/cleanup.js': Buffer.from('cleanup bundle\n'),
-        }
-      : { 'dist/index.js': bundle }),
+    'dist/index.js': bundle,
   };
   for (const [relative, bytes] of Object.entries(files)) {
     await mkdir(path.dirname(path.join(root, relative)), { recursive: true });
     await writeFile(path.join(root, relative), bytes);
   }
   const calls: string[] = [];
-  const server = createServer((request, response) => {
-    const url = new URL(request.url!, 'http://local');
-    if (mutation === 'redirect') {
-      response.writeHead(302, { Location: 'https://api.github.com/other' });
-      response.end();
-      return;
-    }
-    if (mutation === 'oversize') {
-      response.writeHead(200, { 'Content-Length': 3 * 1024 * 1024 });
-      response.end('{}');
-      return;
-    }
-    if (mutation === 'encoding') {
-      response.writeHead(200, { 'Content-Encoding': 'gzip' });
-      response.end('{}');
-      return;
-    }
-    if (mutation === 'duplicate') {
-      response.end('{"sha":"' + 'b'.repeat(40) + '","sha":"' + 'c'.repeat(40) + '"}');
-      return;
-    }
-    if (url.pathname.includes('/commits/')) {
-      if (request.headers.accept !== 'application/vnd.github+json') {
-        response.writeHead(415).end();
-        return;
-      }
-      response.end(JSON.stringify({ sha: mutation === 'bad-commit' ? 'main' : 'b'.repeat(40) }));
-      return;
-    }
-    const relative = url.pathname.split('/.github/actions/agentic-pr-review/')[1]!;
-    const bytes = files[relative]!;
-    // The Contents API only supports object/raw representations for 1-100 MB files.
-    // Raw would omit the object metadata this resolver needs; reject default JSON.
-    if (
-      bytes.length > 1024 * 1024 &&
-      request.headers.accept !== 'application/vnd.github.object+json'
-    ) {
-      response.writeHead(415).end();
-      return;
-    }
-    response.end(
-      JSON.stringify({
-        type: mutation === 'directory' ? 'dir' : 'file',
-        path: mutation === 'path' ? 'other' : '.github/actions/agentic-pr-review/' + relative,
-        size: bytes.length + (mutation === 'size' ? 1 : 0),
-        content:
-          inlineBundleBytes && bytes.length <= 1024 * 1024
-            ? bytes
-                .toString('base64')
-                .match(/.{1,60}/gu)!
-                .join('\n') + '\n'
-            : '',
-        encoding: inlineBundleBytes && bytes.length <= 1024 * 1024 ? 'base64' : 'none',
-        sha:
-          mutation === 'digest'
-            ? '0'.repeat(40)
-            : createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex'),
-      }),
-    );
-  });
-  servers.push(server);
-  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-  const address = server.address() as { port: number };
-  const createResolver = managed
-    ? createRepositoryTestManagedActionSourceResolver
-    : createRepositoryTestActionSourceResolver;
-  const resolver = createResolver((url, options, callback) => {
+  const resolver = createRepositoryTestActionSourceResolver((url, options, callback) => {
     expect(url.origin).toBe('https://api.github.com');
     expect(url.pathname.startsWith('/repos/SolusQuest/agentic-pr-review/')).toBe(true);
     expect(options.headers).not.toHaveProperty('Authorization');
     expect(options.agent).toBe(false);
     calls.push(url.pathname + url.search);
-    return httpRequest(
-      new URL(url.pathname + url.search, `http://127.0.0.1:${address.port}`),
-      defaultBundleMediaType && url.pathname.endsWith('/dist/index.js')
-        ? { ...options, headers: { ...options.headers, Accept: 'application/vnd.github+json' } }
-        : options,
-      callback,
-    );
+
+    const outgoing = new EventEmitter();
+    const end = () => {
+      const reply = (body: string, statusCode = 200, headers: Record<string, string> = {}) =>
+        callback(
+          Object.assign(Readable.from([Buffer.from(body)]), {
+            statusCode,
+            headers,
+            complete: true,
+          }) as unknown as IncomingMessage,
+        );
+
+      if (mutation === 'redirect') {
+        reply('', 302, { location: 'https://api.github.com/other' });
+        return;
+      }
+      if (mutation === 'oversize') {
+        reply('{}', 200, { 'content-length': String(3 * 1024 * 1024) });
+        return;
+      }
+      if (mutation === 'encoding') {
+        reply('{}', 200, { 'content-encoding': 'gzip' });
+        return;
+      }
+      if (mutation === 'duplicate') {
+        reply('{"sha":"' + 'b'.repeat(40) + '","sha":"' + 'c'.repeat(40) + '"}');
+        return;
+      }
+      const accepts = (options.headers as Record<string, string>).Accept;
+      if (url.pathname.includes('/commits/')) {
+        if (accepts !== 'application/vnd.github+json') {
+          reply('', 415);
+          return;
+        }
+        reply(JSON.stringify({ sha: mutation === 'bad-commit' ? 'main' : 'b'.repeat(40) }));
+        return;
+      }
+      const relative = url.pathname.split('/.github/actions/agentic-pr-review/')[1]!;
+      const bytes = files[relative]!;
+      // The Contents API requires object metadata for the larger historical bundle.
+      const mediaType =
+        defaultBundleMediaType && relative === 'dist/index.js'
+          ? 'application/vnd.github+json'
+          : accepts;
+      if (bytes.length > 1024 * 1024 && mediaType !== 'application/vnd.github.object+json') {
+        reply('', 415);
+        return;
+      }
+      reply(
+        JSON.stringify({
+          type: mutation === 'directory' ? 'dir' : 'file',
+          path: mutation === 'path' ? 'other' : '.github/actions/agentic-pr-review/' + relative,
+          size: bytes.length + (mutation === 'size' ? 1 : 0),
+          content:
+            inlineBundleBytes && bytes.length <= 1024 * 1024
+              ? bytes
+                  .toString('base64')
+                  .match(/.{1,60}/gu)!
+                  .join('\n') + '\n'
+              : '',
+          encoding: inlineBundleBytes && bytes.length <= 1024 * 1024 ? 'base64' : 'none',
+          sha:
+            mutation === 'digest'
+              ? '0'.repeat(40)
+              : createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex'),
+        }),
+      );
+    };
+    return Object.assign(outgoing, { end }) as unknown as ClientRequest;
   });
   const request = {
     actionRoot: root,
@@ -185,20 +162,7 @@ async function fixture(
   };
   return { resolver, request, calls, version: map.payload.identity.releaseVersion };
 }
-describe('installed Action T binding', () => {
-  it('binds all eight managed sources with both inline bundles and a larger SDK bundle', async () => {
-    const { resolver, request, calls } = await fixture(undefined, false, false, 966_209, true);
-    await expect(resolver(request)).resolves.toBe(request.actionRef);
-    expect(calls).toHaveLength(8);
-    expect(calls.every((call) => call.endsWith('?ref=' + request.actionRef))).toBe(true);
-  });
-  it.each(['digest', 'oversize', 'encoding'])(
-    'keeps managed source validation closed on %s with inline content',
-    async (mutation) => {
-      const { resolver, request } = await fixture(mutation, false, false, 966_209, true);
-      await expect(resolver(request)).rejects.toThrow('wrapper_action_source_invalid');
-    },
-  );
+describe('historical native Action T binding', () => {
   it.each([869_949, 966_209, 1024 * 1024, 1024 * 1024 + 1])(
     'binds a %i-byte bundle with the real Contents inline-content boundary',
     async (bytes) => {

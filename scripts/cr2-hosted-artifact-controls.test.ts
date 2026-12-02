@@ -13,10 +13,10 @@ import {
 import {
   actionSource,
   acknowledgement,
+  blobSha,
   inspectAssets,
   historicalActionFixture,
   repository,
-  sourceMetadata,
 } from './cr2-hosted-artifact-policy.mjs';
 import {
   validateCr2HostedArtifactWorkflow,
@@ -40,16 +40,33 @@ describe('H1 source admission uses the real production resolver', () => {
       JSON.stringify(managedMap(packageManagedFiles(minimalManagedFiles()).receipt)),
     );
     await writeFile(join(root, 'payload-map.json'), mapBytes);
-    const config = {
-      assets: inspectAssets(process.cwd(), undefined, historical),
-      mapBytes: mapBytes.toString(),
-    };
+    const installedAssets = inspectAssets(process.cwd(), undefined, historical);
+    const tree = 'd'.repeat(40);
+    const rootRoute = `/repos/${repository}/git`;
+    const entries = Object.entries({
+      ...installedAssets,
+      'payload-map.json': { size: mapBytes.length, blob: blobSha(mapBytes) },
+    }).map(([name, item]) => ({
+      path: `.github/actions/agentic-pr-review/${name}`,
+      type: 'blob',
+      mode: '100644',
+      sha: item.blob,
+      size: item.size,
+    }));
     const paths: string[] = [];
     const server = createServer((incoming, response) => {
       paths.push(incoming.url!);
       try {
         expect(incoming.headers.authorization).toBeUndefined();
-        const metadata = sourceMetadata(new URL(incoming.url!, 'https://api.github.com'), config);
+        let metadata;
+        if (incoming.url === `${rootRoute}/commits/${actionSource}`)
+          metadata = { sha: actionSource, tree: { sha: tree } };
+        else if (incoming.url === `${rootRoute}/trees/${tree}?recursive=1`)
+          metadata = { sha: tree, truncated: false, tree: entries };
+        else {
+          response.writeHead(404).end();
+          return;
+        }
         const body = Buffer.from(JSON.stringify(metadata));
         response.writeHead(200, { 'content-length': body.length });
         response.end(body);
@@ -83,30 +100,32 @@ describe('H1 source admission uses the real production resolver', () => {
     };
     return { root, args, resolveSource, paths };
   }
-  it('admits all eight synthetic source responses without changing the checked production map', async () => {
+  it('admits all eight synthetic source entries without changing the checked production map', async () => {
     const checked = await readFile('.github/actions/agentic-pr-review/payload-map.json');
     const test = await setup();
     expect(await test.resolveSource(test.args)).toBe(actionSource);
-    expect(test.paths.length).toBe(8);
+    expect(test.paths.length).toBe(2);
     expect(await readFile('.github/actions/agentic-pr-review/payload-map.json')).toEqual(checked);
   });
   it('refuses a different installed source, changed executable, or changed map identity', async () => {
     const test = await setup();
     await expect(test.resolveSource({ ...test.args, actionRef: 'a'.repeat(40) })).rejects.toThrow(
-      'wrapper_action_source_invalid',
+      'wrapper_action_source_metadata_refused',
     );
     const file = join(test.root, 'internal/dist/index.js');
     await writeFile(
       file,
       Buffer.concat([await readFile(file), Buffer.from('\n// changed proof installation\n')]),
     );
-    await expect(test.resolveSource(test.args)).rejects.toThrow('wrapper_action_source_invalid');
+    await expect(test.resolveSource(test.args)).rejects.toThrow(
+      'wrapper_action_source_blob_mismatch',
+    );
     const clean = await setup();
     const map = JSON.parse(clean.args.mapBytes.toString());
     map.payload.archiveSha256 = '0'.repeat(64);
     await expect(
       clean.resolveSource({ ...clean.args, mapBytes: Buffer.from(JSON.stringify(map)) }),
-    ).rejects.toThrow('wrapper_action_source_invalid');
+    ).rejects.toThrow('wrapper_action_source_blob_mismatch');
   });
 });
 describe('H1 dormant hosted route and credential-free automatic route', () => {
