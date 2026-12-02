@@ -317,6 +317,18 @@ describe('exact-pair qualifier producer (synthetic service identities only)', ()
     };
     const currentScope = qualificationScopeFor(internal7Identity);
     expect(currentScope).toBe(INTERNAL7_QUALIFICATION_SCOPE);
+    const internal16Identity = {
+      releaseVersion: 'v0.2.0-internal.16',
+      sourceCommit: 'ffeb67a95b034f1a5ed1e6413b260eba67b74118',
+      sourceTree: 'bc7c53bd58b16513239da382d8a2457ef7d6c61a',
+    };
+    expect(qualificationScopeFor(internal16Identity)).toBe(currentScope);
+    expect(() =>
+      qualificationScopeFor({
+        ...internal16Identity,
+        sourceCommit: internal7Identity.sourceCommit,
+      }),
+    ).toThrow('qualification_profile_source_drift');
     const internal15Identity = {
       releaseVersion: 'v0.2.0-internal.15',
       sourceCommit: 'f1cd648fe2716d0035deabec1c7a2c731868823a',
