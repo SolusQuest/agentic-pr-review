@@ -15,7 +15,7 @@ public sealed class ActionHostDeadlineTests
     [InlineData((int)PublicationRecoveryAction.ResumeStaleCleanup)]
     [InlineData((int)PublicationRecoveryAction.CompleteAcceptance)]
     [InlineData((int)PublicationRecoveryAction.ReturnCommitted)]
-    public async Task ExistingRecoveryStartsOneFourMinuteWindow(int action)
+    public async Task ExistingRecoveryStartsOneEightMinuteWindow(int action)
     {
         var clock = new DeadlineTestClock();
         using var budget = new ActionHostTimeBudget(clock, default);
@@ -24,7 +24,7 @@ public sealed class ActionHostDeadlineTests
         journal.EnterRecoveryPhase((PublicationRecoveryAction)action);
         var token = journal.PhaseToken;
         var operation = Task.Delay(Timeout.InfiniteTimeSpan, token);
-        clock.Advance(TimeSpan.FromSeconds(239));
+        clock.Advance(TimeSpan.FromMinutes(8) - TimeSpan.FromSeconds(1));
         Assert.False(token.IsCancellationRequested);
         Assert.Equal(TimeSpan.FromSeconds(1), journal.RemainingReviewTime);
         journal.EnterRecoveryPhase((PublicationRecoveryAction)action);
@@ -63,6 +63,8 @@ public sealed class ActionHostDeadlineTests
         Assert.False(budget.BusinessToken.IsCancellationRequested);
         Assert.False(budget.ReconciliationToken.IsCancellationRequested);
         clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.False(budget.ReconciliationToken.IsCancellationRequested);
+        clock.Advance(TimeSpan.FromMinutes(1));
         Assert.True(budget.ReconciliationToken.IsCancellationRequested);
         Assert.False(journal.TryBeginBusinessOperation(ActionHostOperationKind.Acceptance, default, out _, allowReconciliation: true));
     }
@@ -105,7 +107,7 @@ public sealed class ActionHostDeadlineTests
     }
 
     [Fact]
-    public async Task AlreadyDispatchedMutationGetsOneIndependentFourMinuteWindow()
+    public async Task AlreadyDispatchedMutationGetsOneIndependentEightMinuteWindow()
     {
         var clock = new DeadlineTestClock();
         using var caller = new CancellationTokenSource();
@@ -117,7 +119,7 @@ public sealed class ActionHostDeadlineTests
         Assert.True(budget.BusinessToken.IsCancellationRequested);
         Assert.False(budget.ReconciliationToken.IsCancellationRequested);
         Assert.Equal(ActionHostStatus.OutcomeAmbiguous, journal.CancellationStatus);
-        clock.Advance(TimeSpan.FromSeconds(238));
+        clock.Advance(ActionHostTimeBudget.FinalizationAllowance - TimeSpan.FromSeconds(2));
         budget.BeginFinalization(); // repeated entry cannot restart the window
         var window = new PostUploadVisibilityWindow(budget, null, StateReconciliationOwner.LocatorRoot,
             StateReconciliationOutcome.OutcomeUnknown, StateReconciliationExactReadBack.NotAvailable);

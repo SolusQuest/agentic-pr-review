@@ -26,7 +26,7 @@ internal sealed class ActionHostTimeBudget : TimeProvider, IStateReconciliationD
 {
     internal static readonly TimeSpan PreStickyAllowance = TimeSpan.FromSeconds(StateRetentionRequirements.CurrentPreStickySeconds);
     internal static readonly TimeSpan FinalizationAllowance = TimeSpan.FromSeconds(StateRetentionRequirements.CurrentFinalizationSeconds);
-    internal static readonly TimeSpan HostAllowance = PreStickyAllowance + FinalizationAllowance;
+    internal static readonly TimeSpan HostAllowance = TimeSpan.FromSeconds(StateRetentionRequirements.CurrentHostSeconds);
     private readonly TimeProvider inner;
     private readonly long started;
     private readonly object gate = new();

@@ -44,7 +44,7 @@ public sealed partial class ActionHostCompositionTests
             var observed = await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
             caller.Cancel();
             Assert.False(observed.IsCancellationRequested);
-            clock.Advance(TimeSpan.FromMinutes(4));
+            clock.Advance(ActionHostTimeBudget.FinalizationAllowance);
             var completion = await run.WaitAsync(TimeSpan.FromSeconds(3));
             Assert.True(observed.IsCancellationRequested);
             Assert.Equal(ActionHostStatus.OutcomeAmbiguous, completion.Status);
@@ -90,7 +90,7 @@ public sealed partial class ActionHostCompositionTests
             calls.Add(request.Method.Method);
             if (request.Method == HttpMethod.Get && ++getCount == 1)
             {
-                clock.Advance(TimeSpan.FromSeconds(239));
+                clock.Advance(ActionHostTimeBudget.FinalizationAllowance - TimeSpan.FromSeconds(1));
                 return DeadlineJson(HttpStatusCode.OK, "[]");
             }
             if (stage.StartsWith("individual", StringComparison.Ordinal))

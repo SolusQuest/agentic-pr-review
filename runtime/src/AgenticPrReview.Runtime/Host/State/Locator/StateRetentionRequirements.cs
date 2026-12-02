@@ -7,8 +7,8 @@ internal static class StateRetentionRequirements
     // R7 composition anchors these once. The older constant also governs
     // retained proofs and previous-key evidence freshness and stays unchanged.
     internal const long CurrentPreStickySeconds = 38 * 60;
-    internal const long CurrentFinalizationSeconds = 4 * 60;
-    internal const long CurrentHostSeconds = CurrentPreStickySeconds + CurrentFinalizationSeconds;
+    internal const long CurrentFinalizationSeconds = 8 * 60;
+    internal const long CurrentHostSeconds = 42 * 60;
     internal const long ScopedPlatformRequestSeconds = 8 * 24 * 60 * 60;
     internal const long SentinelRequestSeconds = 10 * 24 * 60 * 60;
     internal const long SentinelDependentMarginSeconds = 24 * 60 * 60;

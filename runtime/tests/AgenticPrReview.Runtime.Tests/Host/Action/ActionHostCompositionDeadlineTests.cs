@@ -76,20 +76,23 @@ public sealed partial class ActionHostCompositionTests
     }
 
     [Theory]
-    [InlineData(2, true)]
-    [InlineData(4, false)]
-    [InlineData(5, false)]
-    public async Task PublicationUsesIndependentWindowAndStopsAcceptanceAtExpiry(int minutes, bool accepted)
+    [InlineData(0, 5, true)]
+    [InlineData(0, 8, false)]
+    [InlineData(37, 2, true)]
+    [InlineData(37, 4, true)]
+    [InlineData(37, 5, false)]
+    public async Task PublicationUsesIndependentWindowAndStopsAcceptanceAtExpiry(
+        int prePublicationMinutes, int afterPublicationMinutes, bool accepted)
     {
         var scenario = ActionHostAuthorizationScenario.Valid(ActionHostAuthorizationRoute.WorkflowDispatch);
         var launch = FullLaunch(scenario.Launch);
         var github = new FullPathGitHubFactory(scenario.Transport.PullRequest);
         var clock = new DeadlineTestClock(LocatorTestData.Now);
         var store = FullPathStore(launch);
-        store.BeforeList = (_, call) => { if (call == 1) clock.Advance(ActionHostTimeBudget.PreStickyAllowance - TimeSpan.FromMinutes(1)); };
+        store.BeforeList = (_, call) => { if (call == 1) clock.Advance(TimeSpan.FromMinutes(prePublicationMinutes)); };
         var publisher = SuccessfulPublisher(78);
         var mutate = publisher.Transport.OnMutation!;
-        publisher.Transport.OnMutation = () => { mutate(); clock.Advance(TimeSpan.FromMinutes(minutes)); };
+        publisher.Transport.OnMutation = () => { mutate(); clock.Advance(TimeSpan.FromMinutes(afterPublicationMinutes)); };
         var completion = await new CurrentHostTestComposition(new ActionHostCompositionDependencies(
             scenario.EventReader, scenario.Factory, github, github,
             new FullPathStateDependencies(store, github), publisher, new FullPathProviderFactory(), clock, StagingPath))
@@ -177,9 +180,10 @@ public sealed partial class ActionHostCompositionTests
     }
 
     [Theory]
-    [InlineData(239, true)]
-    [InlineData(240, false)]
-    public async Task PriorAcceptanceRecoveryHasFourMinutesFromSelection(int seconds, bool accepted)
+    [InlineData(241, true)]
+    [InlineData(479, true)]
+    [InlineData(480, false)]
+    public async Task PriorAcceptanceRecoveryHasEightMinutesFromSelection(int seconds, bool accepted)
     {
         var scenario = ActionHostAuthorizationScenario.Valid(ActionHostAuthorizationRoute.WorkflowDispatch);
         var launch = FullLaunch(scenario.Launch);
@@ -289,12 +293,12 @@ public sealed partial class ActionHostCompositionTests
     }
 
     [Theory]
-    [InlineData(false, false, 4, false)]
-    [InlineData(true, false, 4, false)]
-    [InlineData(true, true, 4, false)]
+    [InlineData(false, false, 8, false)]
+    [InlineData(true, false, 8, false)]
+    [InlineData(true, true, 8, false)]
     [InlineData(true, true, 42, false)]
-    [InlineData(false, true, 4, true)]
-    [InlineData(true, true, 4, true)]
+    [InlineData(false, true, 8, true)]
+    [InlineData(true, true, 8, true)]
     public async Task VerifiedAcceptanceSurvivesOptionalWorkDeadline(bool resume, bool throwCancellation, int minutes, bool inlineExpiry)
     {
         var scenario = ActionHostAuthorizationScenario.Valid(ActionHostAuthorizationRoute.WorkflowDispatch);
@@ -313,7 +317,7 @@ public sealed partial class ActionHostCompositionTests
             var seedHook = new DeadlineAcceptedInlineHook(() => store.BeforeList = (_, _) =>
             {
                 seedExpired = true;
-                seedClock.Advance(TimeSpan.FromMinutes(4));
+                seedClock.Advance(ActionHostTimeBudget.FinalizationAllowance);
                 throw new OperationCanceledException();
             });
             var seeded = await new CurrentHostTestComposition(new ActionHostCompositionDependencies(
