@@ -4314,6 +4314,7 @@ internal sealed partial class RetainedStateTransactionService
         var cleanupPredecessorIdentity =
             binding.CurrentAcceptanceReceiptIdentity ??
             authorization.Targets[0].EncryptedObjectDigest.Sha256;
+        authority.NoteCleanupReconciliation(StateReconciliationDetail.CleanupInventory);
         var beforeResult = await authority.ObserveAsync(
                 lease,
                 trustedNow,
@@ -4383,6 +4384,7 @@ internal sealed partial class RetainedStateTransactionService
             OpaqueStoreObjectMetadata? cleanupMetadata;
             try
             {
+                authority.NoteCleanupReconciliation(StateReconciliationDetail.CleanupMarkerPersistence);
                 var persisted = await persistence.UploadAndReconcileAsync(
                         locator,
                         locatorAccess,
@@ -4410,11 +4412,13 @@ internal sealed partial class RetainedStateTransactionService
                 CryptographicOperations.ZeroMemory(cleanupEnvelope);
             }
 
+            authority.NoteCleanupReconciliation(StateReconciliationDetail.CleanupMarkerReadback);
             var freshResult = await authority.ObserveAsync(
                     lease,
                     trustedNow,
                     trustedNow,
-                    CancellationToken.None)
+                    CancellationToken.None,
+                    currentCleanup: cleanupMetadata)
                 .ConfigureAwait(false);
             using var fresh = freshResult.Value;
             if (!freshResult.Succeeded ||
@@ -4438,6 +4442,7 @@ internal sealed partial class RetainedStateTransactionService
 
             foreach (var target in authorization.Targets)
             {
+                authority.NoteCleanupReconciliation(StateReconciliationDetail.CleanupTargetDelete);
                 var deleted = await persistence.DeleteExactAndVerifyAbsentAsync(
                         target,
                         CancellationToken.None,
@@ -4451,11 +4456,13 @@ internal sealed partial class RetainedStateTransactionService
                 }
             }
 
+            authority.NoteCleanupReconciliation(StateReconciliationDetail.CleanupFinalReadback);
             var completedResult = await authority.ObserveAsync(
                     lease,
                     trustedNow,
                     trustedNow,
-                    CancellationToken.None)
+                    CancellationToken.None,
+                    currentCleanup: cleanupMetadata)
                 .ConfigureAwait(false);
             using var completed = completedResult.Value;
             if (!completedResult.Succeeded ||
@@ -4477,6 +4484,7 @@ internal sealed partial class RetainedStateTransactionService
                         : completedResult.Code);
             }
 
+            authority.NoteCleanupReconciliation(StateReconciliationDetail.CleanupMarkerDelete);
             var selfDeleted = await persistence.DeleteExactAndVerifyAbsentAsync(
                     cleanupMetadata,
                     CancellationToken.None,
@@ -4484,7 +4492,10 @@ internal sealed partial class RetainedStateTransactionService
                     StateConflictStage.IntentCleanupRecordDelete,
                     StateConflictStage.IntentCleanupRecordUnconfirmed)
                 .ConfigureAwait(false);
-            return Ready(selfDeleted)
+            var removed = Ready(selfDeleted);
+            if (removed)
+                authority.NoteCleanupReconciliation(StateReconciliationDetail.NoDetail);
+            return removed
                 ? new(null, Completed: true, selfDeleted)
                 : Fail(StateConflictStage.IntentCleanupRecordDelete, selfDeleted);
         }

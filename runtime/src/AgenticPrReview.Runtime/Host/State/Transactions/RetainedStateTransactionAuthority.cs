@@ -448,12 +448,16 @@ internal sealed partial class RetainedStateTransactionAuthority : IDisposable
         RetainedStateAuthorityLease lease,
         long requiredLogicalExpiresAtUnixSeconds,
         long trustedNowUnixSeconds,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        OpaqueStoreObjectMetadata? currentCleanup = null)
     {
         if (!Allows(lease) ||
             !LineageValidation.IsTime(requiredLogicalExpiresAtUnixSeconds) ||
             !LineageValidation.IsTime(trustedNowUnixSeconds) ||
             requiredLogicalExpiresAtUnixSeconds < trustedNowUnixSeconds ||
+            (currentCleanup is not null &&
+                (currentCleanup.ProducingRun.Identity != producingRunIdentity ||
+                    currentCleanup.ProducingRun.Attempt != producingRunAttempt)) ||
             !TryGetLineageSnapshot(out var expected) ||
             expected is null)
         {
@@ -477,11 +481,14 @@ internal sealed partial class RetainedStateTransactionAuthority : IDisposable
         var observed = await new LineageService(
                 store,
                 new FrozenTimeProvider(trustedNowUnixSeconds, timeProvider),
-                diagnosticSink)
+                diagnosticSink,
+                currentCleanup)
             .ObserveReadOnlyAsync(context, request, cancellationToken)
             .ConfigureAwait(false);
         if (!observed.Succeeded || observed.Context is null)
         {
+            if (currentCleanup is not null)
+                (diagnosticSink as StateConflictTrace)?.NoteReconciliationTerminal(observed.DiagnosticTerminal);
             return RetainedStateTransactionResult<
                 RetainedStateObservation>.Fail(
                     MapLineageCode(observed.Code));
@@ -572,6 +579,9 @@ internal sealed partial class RetainedStateTransactionAuthority : IDisposable
 
     internal void NoteReceiptObservation() =>
         (diagnosticSink as StateConflictTrace)?.NoteReconciliation(StateReconciliationDetail.ReceiptObservation);
+
+    internal void NoteCleanupReconciliation(StateReconciliationDetail detail) =>
+        (diagnosticSink as StateConflictTrace)?.NoteReconciliation(detail);
 
     internal bool TryCreatePersistence(
         RetainedStateAuthorityLease lease,

@@ -17,12 +17,13 @@ internal sealed class LineageService
     internal LineageService(
         IRestrictedStateStore store,
         TimeProvider? timeProvider = null,
-        IStateReconciliationDiagnosticSink? diagnosticSink = null)
+        IStateReconciliationDiagnosticSink? diagnosticSink = null,
+        OpaqueStoreObjectMetadata? currentCleanup = null)
     {
         this.store = store ?? throw new ArgumentNullException(nameof(store));
-        inventory = new ScopedStateInventory(store);
-        uploads = new ScopedStateUploadProtocol(store);
         this.timeProvider = timeProvider ?? TimeProvider.System;
+        inventory = new ScopedStateInventory(store, currentCleanup, this.timeProvider);
+        uploads = new ScopedStateUploadProtocol(store);
         this.diagnosticSink = diagnosticSink;
     }
 
