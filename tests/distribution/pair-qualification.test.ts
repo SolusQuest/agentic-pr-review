@@ -329,6 +329,12 @@ describe('exact-pair qualifier producer (synthetic service identities only)', ()
         sourceCommit: internal7Identity.sourceCommit,
       }),
     ).toThrow('qualification_profile_source_drift');
+    expect(() =>
+      qualificationScopeFor({
+        ...internal16Identity,
+        sourceTree: internal7Identity.sourceTree,
+      }),
+    ).toThrow('qualification_profile_source_drift');
     const internal15Identity = {
       releaseVersion: 'v0.2.0-internal.15',
       sourceCommit: 'f1cd648fe2716d0035deabec1c7a2c731868823a',
