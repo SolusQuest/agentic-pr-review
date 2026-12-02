@@ -20,6 +20,7 @@ internal sealed class ScriptedLocatorStore : IRestrictedStateStore
     internal OpaqueStoreFailure ListFailure { get; set; }
     internal OpaqueStoreFailure MetadataFailure { get; set; }
     internal OpaqueStoreFailure DownloadFailure { get; set; }
+    internal Func<OpaqueStoreDownloadRequest, OpaqueStoreFailure>? DownloadFault { get; set; }
     internal OpaqueStoreFailure ReadBackFailure { get; set; }
     internal OpaqueStoreFailure NextUploadFailure { get; set; }
     internal OpaqueStoreMutationState NextUploadMutationState { get; set; }
@@ -352,10 +353,11 @@ internal sealed class ScriptedLocatorStore : IRestrictedStateStore
         lock (gate)
         {
             DownloadCalls++;
-            if (DownloadFailure != OpaqueStoreFailure.None)
+            var failure = DownloadFault?.Invoke(request) ?? DownloadFailure;
+            if (failure != OpaqueStoreFailure.None)
             {
                 return Task.FromResult(
-                    OpaqueStoreDownloadResult.Fail(DownloadFailure));
+                    OpaqueStoreDownloadResult.Fail(failure));
             }
 
             if (expiredObjectIds.Contains(

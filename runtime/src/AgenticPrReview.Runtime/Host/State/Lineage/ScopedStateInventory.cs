@@ -26,11 +26,48 @@ internal sealed record ScopedStateInventoryResult(
 
 internal sealed class ScopedStateInventory
 {
-    private readonly IRestrictedStateStore store;
+    private static readonly TimeSpan[] CleanupReadbackDelays =
+    [
+        TimeSpan.FromMilliseconds(250),
+        TimeSpan.FromSeconds(1),
+        TimeSpan.FromSeconds(2),
+    ];
 
-    internal ScopedStateInventory(IRestrictedStateStore store)
+    private readonly IRestrictedStateStore store;
+    private readonly OpaqueStoreObjectMetadata? currentCleanup;
+    private readonly TimeProvider timeProvider;
+
+    internal ScopedStateInventory(
+        IRestrictedStateStore store,
+        OpaqueStoreObjectMetadata? currentCleanup = null,
+        TimeProvider? timeProvider = null)
     {
         this.store = store ?? throw new ArgumentNullException(nameof(store));
+        this.currentCleanup = currentCleanup;
+        this.timeProvider = timeProvider ?? TimeProvider.System;
+    }
+
+    private async Task<T> ReadCurrentCleanupAsync<T>(
+        Func<CancellationToken, Task<T>> read,
+        Func<T, OpaqueStoreFailure> failure,
+        CancellationToken cancellationToken)
+    {
+        var result = await read(cancellationToken).ConfigureAwait(false);
+        if (failure(result) != OpaqueStoreFailure.NotFound)
+            return result;
+
+        var deadline = (timeProvider as IStateReconciliationDeadline)?.ReconciliationToken
+            ?? CancellationToken.None;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline);
+        foreach (var delay in CleanupReadbackDelays)
+        {
+            await Task.Delay(delay, timeProvider, lifetime.Token)
+                .ConfigureAwait(false);
+            result = await read(lifetime.Token).ConfigureAwait(false);
+            if (failure(result) != OpaqueStoreFailure.NotFound)
+                break;
+        }
+        return result;
     }
 
     internal async Task<ScopedStateInventoryResult> ReadAsync(
@@ -71,13 +108,26 @@ internal sealed class ScopedStateInventory
                 }
 
                 names.Add(objectClass, name);
-                var list = await store.ListExactAsync(
-                        new OpaqueStoreListRequest(
-                            name,
-                            LineageFormat.MaximumPhysicalPerClass,
-                            LineageFormat.MaximumEnvelopeBytesForClass(objectClass)),
-                        cancellationToken)
-                    .ConfigureAwait(false);
+                var listRequest = new OpaqueStoreListRequest(name,
+                    LineageFormat.MaximumPhysicalPerClass,
+                    LineageFormat.MaximumEnvelopeBytesForClass(objectClass));
+                var exactCleanupFamily = objectClass == StateObjectClass.Cleanup &&
+                    currentCleanup?.Reference.Name == name;
+                bool MissingCleanup(OpaqueStoreListResult result) =>
+                    result.Succeeded && result.Complete &&
+                    result.Objects.Length <= listRequest.MaximumObjects &&
+                    result.Objects.All(reference => reference.Name == name) &&
+                    !result.Objects.Contains(currentCleanup!.Reference);
+                var list = exactCleanupFamily
+                    ? await ReadCurrentCleanupAsync(token => store.ListExactAsync(listRequest, token),
+                        result => MissingCleanup(result) ? OpaqueStoreFailure.NotFound : OpaqueStoreFailure.None,
+                        cancellationToken).ConfigureAwait(false)
+                    : await store.ListExactAsync(listRequest, cancellationToken).ConfigureAwait(false);
+                if (exactCleanupFamily && MissingCleanup(list))
+                {
+                    return ScopedStateInventoryResult.Fail(
+                        LineageCodes.Unavailable, StateReconciliationTerminal.TargetAbsent);
+                }
                 if (list.Failure == OpaqueStoreFailure.Incomplete ||
                     list.Failure == OpaqueStoreFailure.None &&
                     (!list.Complete ||
@@ -102,18 +152,26 @@ internal sealed class ScopedStateInventory
                     value => value.ObjectId.Value,
                     StringComparer.Ordinal))
                 {
-                    var metadata = await store.ReadMetadataAsync(
-                            new OpaqueStoreMetadataRequest(reference,
-                                LineageFormat.MaximumEnvelopeBytesForClass(objectClass)),
-                            cancellationToken)
-                        .ConfigureAwait(false);
+                    var request = new OpaqueStoreMetadataRequest(reference,
+                        LineageFormat.MaximumEnvelopeBytesForClass(objectClass));
+                    var exactCleanup = objectClass == StateObjectClass.Cleanup &&
+                        currentCleanup?.Reference == reference;
+                    var metadata = exactCleanup
+                        ? await ReadCurrentCleanupAsync(token => store.ReadMetadataAsync(request, token),
+                            result => result.Failure, cancellationToken).ConfigureAwait(false)
+                        : await store.ReadMetadataAsync(request, cancellationToken).ConfigureAwait(false);
+                    if (exactCleanup && metadata.Succeeded && metadata.Metadata != currentCleanup)
+                    {
+                        return ScopedStateInventoryResult.Fail(
+                            LineageCodes.Conflict, StateReconciliationTerminal.Conflict);
+                    }
                     if (!metadata.Succeeded ||
                         metadata.Metadata is null ||
                         metadata.Metadata.Reference != reference)
                     {
                         return ScopedStateInventoryResult.Fail(
                             MapFailure(metadata.Failure),
-                            DiagnosticTerminal(metadata.Failure));
+                            DiagnosticTerminal(metadata.Failure, exactCleanup));
                     }
 
                     if (metadata.Metadata.Size >
@@ -140,12 +198,13 @@ internal sealed class ScopedStateInventory
             var unknown = ImmutableArray.CreateBuilder<UnknownStateObject>();
             foreach (var item in references)
             {
-                var download = await store.DownloadAsync(
-                        new OpaqueStoreDownloadRequest(
-                            item.Metadata,
-                            LineageFormat.MaximumEnvelopeBytesForClass(item.ObjectClass)),
-                        cancellationToken)
-                    .ConfigureAwait(false);
+                var request = new OpaqueStoreDownloadRequest(item.Metadata,
+                    LineageFormat.MaximumEnvelopeBytesForClass(item.ObjectClass));
+                var exactCleanup = item.ObjectClass == StateObjectClass.Cleanup && item.Metadata == currentCleanup;
+                var download = exactCleanup
+                    ? await ReadCurrentCleanupAsync(token => store.DownloadAsync(request, token),
+                        result => result.Failure, cancellationToken).ConfigureAwait(false)
+                    : await store.DownloadAsync(request, cancellationToken).ConfigureAwait(false);
                 if (!download.Succeeded || download.Metadata != item.Metadata)
                 {
                     if (download.Failure == OpaqueStoreFailure.Expired)
@@ -158,7 +217,7 @@ internal sealed class ScopedStateInventory
 
                     return ScopedStateInventoryResult.Fail(
                         MapFailure(download.Failure),
-                        DiagnosticTerminal(download.Failure));
+                        DiagnosticTerminal(download.Failure, exactCleanup));
                 }
 
                 if (!StateControlEnvelopeV1Codec.TryDecrypt(
@@ -268,8 +327,20 @@ internal sealed class ScopedStateInventory
         };
 
     private static StateReconciliationTerminal? DiagnosticTerminal(
-        OpaqueStoreFailure failure) => failure switch
+        OpaqueStoreFailure failure, bool exactCleanup = false) => failure switch
         {
+        OpaqueStoreFailure.NotFound when exactCleanup =>
+            StateReconciliationTerminal.TargetAbsent,
+        OpaqueStoreFailure.DigestMismatch when exactCleanup =>
+            StateReconciliationTerminal.AuthenticationFailed,
+        OpaqueStoreFailure.Io or OpaqueStoreFailure.OutcomeUnknown when exactCleanup =>
+            StateReconciliationTerminal.Unavailable,
+        OpaqueStoreFailure.Conflict or OpaqueStoreFailure.Duplicate when exactCleanup =>
+            StateReconciliationTerminal.Conflict,
+        OpaqueStoreFailure.Cleanup when exactCleanup =>
+            StateReconciliationTerminal.CleanupFailed,
+        OpaqueStoreFailure.Invalid when exactCleanup =>
+            StateReconciliationTerminal.Invalid,
             OpaqueStoreFailure.Incomplete =>
                 StateReconciliationTerminal.Incomplete,
             OpaqueStoreFailure.Cancelled =>

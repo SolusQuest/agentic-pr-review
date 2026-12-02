@@ -126,6 +126,12 @@ internal enum StateReconciliationDetail
     LocatorFinalReadback,
     LineageRefresh,
     ReceiptObservation,
+    CleanupInventory,
+    CleanupMarkerPersistence,
+    CleanupMarkerReadback,
+    CleanupTargetDelete,
+    CleanupFinalReadback,
+    CleanupMarkerDelete,
     ExactHeadUnavailable,
     ExactHeadCancelled,
     ExactHeadInvalid,
@@ -163,10 +169,13 @@ internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
     }
 
     void IStateReconciliationDiagnosticSink.Write(StateReconciliationDiagnostic diagnostic)
+        => NoteReconciliationTerminal(diagnostic.Terminal);
+
+    internal void NoteReconciliationTerminal(StateReconciliationTerminal? outcome)
     {
         lock (gate)
-            if (detail != StateReconciliationDetail.NoDetail)
-                terminal = diagnostic.Terminal;
+            if (detail != StateReconciliationDetail.NoDetail && outcome is not null)
+                terminal = outcome;
     }
 
     internal void RecordReconciliation(StateReconciliationStage stage)

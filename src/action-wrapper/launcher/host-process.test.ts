@@ -310,6 +310,10 @@ describe('W1 private Host framing', () => {
         'publication-result-cleanup--locator-selection--incomplete',
       ],
       [
+        reconciliation('recovery-cleanup--cleanup-marker-readback--unavailable'),
+        'recovery-cleanup--cleanup-marker-readback--unavailable',
+      ],
+      [
         reconciliation('acceptance-exact-head--exact-head-transport--none'),
         'acceptance-exact-head--exact-head-transport--none',
       ],

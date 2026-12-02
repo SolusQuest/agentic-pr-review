@@ -22128,7 +22128,7 @@ function admitOriginalPreviewChildDiagnostics(text, diagnostic) {
     return match ? [`${match[1]}--${match[2]}`] : [];
   });
   const reconciliations = lines.flatMap((line) => {
-    const match = /^APR_TEST_ORIGINAL_DIAGNOSTIC point=managed-reconciliation outcome=(unclassified|sticky-readback|publication-result-candidate|publication-result-ownership|publication-result-prepare|publication-result-persist|publication-result-cleanup|recovery-cleanup|recovery-intent|acceptance-candidate|acceptance-ownership|acceptance-prepare|acceptance-recovery-prepare|acceptance-recovery-persist|acceptance-recovery-bind|acceptance-predecessor|acceptance-final-ownership|acceptance-exact-head|acceptance-evidence|acceptance-receipt|owned-cancellation|owned-exception)--(no-detail|sticky-cancelled|sticky-deadline|sticky-denied|sticky-incomplete|locator-coverage|locator-selection|locator-final-readback|lineage-refresh|receipt-observation|exact-head-unavailable|exact-head-cancelled|exact-head-invalid|exact-head-denied|exact-head-rate-limited|exact-head-deadline|exact-head-transport)--(none|not-committed|target-absent|unavailable|incomplete|conflict|authentication-failed|key-unavailable|retention-failed|cleanup-failed|cancelled|invalid)$/u.exec(
+    const match = /^APR_TEST_ORIGINAL_DIAGNOSTIC point=managed-reconciliation outcome=(unclassified|sticky-readback|publication-result-candidate|publication-result-ownership|publication-result-prepare|publication-result-persist|publication-result-cleanup|recovery-cleanup|recovery-intent|acceptance-candidate|acceptance-ownership|acceptance-prepare|acceptance-recovery-prepare|acceptance-recovery-persist|acceptance-recovery-bind|acceptance-predecessor|acceptance-final-ownership|acceptance-exact-head|acceptance-evidence|acceptance-receipt|owned-cancellation|owned-exception)--(no-detail|sticky-cancelled|sticky-deadline|sticky-denied|sticky-incomplete|locator-coverage|locator-selection|locator-final-readback|lineage-refresh|receipt-observation|cleanup-inventory|cleanup-marker-persistence|cleanup-marker-readback|cleanup-target-delete|cleanup-final-readback|cleanup-marker-delete|exact-head-unavailable|exact-head-cancelled|exact-head-invalid|exact-head-denied|exact-head-rate-limited|exact-head-deadline|exact-head-transport)--(none|not-committed|target-absent|unavailable|incomplete|conflict|authentication-failed|key-unavailable|retention-failed|cleanup-failed|cancelled|invalid)$/u.exec(
       line
     );
     return match ? [`${match[1]}--${match[2]}--${match[3]}`] : [];
@@ -23836,4 +23836,4 @@ void runProductionActionWrapper(new URL("../../", import.meta.url), WRAPPER_BUIL
     process.exitCode = 1;
   }
 );
-// Action source inventory sha256: 75845a948d77a7edb80d50b5961c5abb9be635a84993bc2cd2846e7c677c378a
+// Action source inventory sha256: 849964cbc9246fec767de511154f91e1e82441c6ea673ef5b1d6720759569500
