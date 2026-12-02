@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { createRepositoryTestManagedActionSourceResolver } from '../../src/action-wrapper/launcher/action-source.js';
 import { MANAGED_PAYLOAD_MAP_MAXIMUM_BYTES } from '../../src/action-wrapper/launcher/payload-map.js';
+import { archiveActionSourceMetadata } from '../../runtime/tests/ActionHostTrustedProofVerifier/ManagedArchive/github-fixture.mjs';
 import { managedMap, minimalManagedFiles, packageManagedFiles } from './managed-host-fixture.js';
 
 const roots: string[] = [];
@@ -44,6 +45,7 @@ interface FixtureResponse {
 async function fixture(
   options: {
     decodedSize?: number;
+    useArchiveMetadata?: boolean;
     unknownMapField?: boolean;
     localBundleSize?: number;
     changeEntries?: (entries: TreeEntry[]) => TreeEntry[];
@@ -106,6 +108,12 @@ async function fixture(
     [commitRoute, { sha: sourceT, tree: { sha: treeId } }],
     [treeRoute, tree],
   ]);
+  const archiveFiles = Object.fromEntries(
+    localEntries.map(({ path, sha, size }) => [
+      path.slice(actionPath.length + 1),
+      { path, type: 'file', sha, size },
+    ]),
+  );
   const calls: string[] = [];
   const resolveSource = createRepositoryTestManagedActionSourceResolver(
     (url, request, onResponse) => {
@@ -116,9 +124,17 @@ async function fixture(
       expect(request.headers).not.toHaveProperty('Authorization');
       const route = url.pathname.slice(`/repos/${repository}`.length) + url.search;
       calls.push(route);
-      expect(documents.has(route)).toBe(true);
-
-      const body = Buffer.from(JSON.stringify(documents.get(route)));
+      const document = options.useArchiveMetadata
+        ? archiveActionSourceMetadata(
+            url,
+            'application/vnd.github+json',
+            archiveFiles,
+            sourceT,
+            treeId,
+          )
+        : documents.get(route);
+      expect(document).toBeDefined();
+      const body = Buffer.from(JSON.stringify(document));
       const override = options.changeResponse?.(route, body);
       const outgoing = new EventEmitter();
       const end = () =>
@@ -183,6 +199,11 @@ function replaceTreeBody(route: string, body: Buffer, patch: object): FixtureRes
 }
 
 describe('managed Action T from exact Git commit and tree', () => {
+  it('uses the isolated original-archive service for both metadata reads', async () => {
+    const test = await fixture({ useArchiveMetadata: true });
+    await expect(test.resolve()).resolves.toBe(sourceT);
+    expect(test.calls).toEqual([commitRoute, treeRoute]);
+  });
   it('authenticates all eight installed files through two metadata-only reads', async () => {
     const f = await fixture();
     await expect(f.resolve()).resolves.toBe(sourceT);

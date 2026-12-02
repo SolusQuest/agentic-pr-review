@@ -16,6 +16,7 @@ import {
 } from './official-platform.mjs';
 import {
   actionSha as fixtureActionSha,
+  archiveActionSourceMetadata,
   builderSha as fixtureBuilderSha,
   createGitHubFixture,
   objectHash,
@@ -104,6 +105,7 @@ try {
     ? join(root, 'action-assets')
     : join(repo, '.github/actions/agentic-pr-review');
   const actionSha = pair?.action.commit ?? fixtureActionSha;
+  const actionTree = pair?.action.tree ?? 'd'.repeat(40);
   const builderSha = pair?.producer.workflowCommit ?? fixtureBuilderSha;
   const { inspectManagedPackage, canonicalJson, sha256 } = await import(
     join(repo, 'scripts/release/build-payload.format.mjs')
@@ -215,14 +217,14 @@ try {
         ]);
       if (url.pathname === `/${repository}/releases/download/${map.tag}/${receipt.archiveName}`)
         return response.writeHead(200, { 'Content-Length': archive.length }).end(archive);
-      const prefix = `/repos/${repository}/contents/.github/actions/agentic-pr-review/`;
-      if (url.pathname.startsWith(prefix)) {
-        assert.equal(url.searchParams.get('ref'), actionSha);
-        assert.equal(request.headers.accept, 'application/vnd.github.object+json');
-        const value = actionMetadata[url.pathname.slice(prefix.length)];
-        assert.ok(value);
-        return send({ ...value, content: '', encoding: 'none' });
-      }
+      const metadata = archiveActionSourceMetadata(
+        url,
+        request.headers.accept,
+        actionMetadata,
+        actionSha,
+        actionTree,
+      );
+      if (metadata) return send(metadata);
       assert.fail('d5_node_acquisition_route');
       function send(value) {
         const bytes = Buffer.from(JSON.stringify(value));

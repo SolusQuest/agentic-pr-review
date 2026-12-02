@@ -9,6 +9,40 @@ export const workflowSha = 'a'.repeat(40),
   builderSha = 'c'.repeat(40);
 export const objectHash = (type, bytes) =>
   createHash('sha1').update(`${type} ${bytes.length}\0`).update(bytes).digest('hex');
+
+// The isolated Action reads its source separately from the authenticated Host.
+export function archiveActionSourceMetadata(url, mediaType, files, commit, tree) {
+  const prefix = '/repos/SolusQuest/agentic-pr-review';
+  if (url.pathname === `${prefix}/git/commits/${commit}`) {
+    assert.equal(url.search, '');
+    assert.equal(mediaType, 'application/vnd.github+json');
+    return { sha: commit, tree: { sha: tree } };
+  }
+  if (url.pathname === `${prefix}/git/trees/${tree}`) {
+    assert.equal(url.search, '?recursive=1');
+    assert.equal(mediaType, 'application/vnd.github+json');
+    return {
+      sha: tree,
+      truncated: false,
+      tree: Object.values(files).map(({ path, sha, size }) => ({
+        path,
+        mode: '100644',
+        type: 'blob',
+        sha,
+        size,
+      })),
+    };
+  }
+  const contents = `${prefix}/contents/.github/actions/agentic-pr-review/`;
+  if (url.pathname.startsWith(contents)) {
+    assert.equal(url.searchParams.get('ref'), commit);
+    assert.equal(mediaType, 'application/vnd.github.object+json');
+    const value = files[url.pathname.slice(contents.length)];
+    assert.ok(value);
+    return { ...value, content: '', encoding: 'none' };
+  }
+  return undefined;
+}
 export const json = (response, document, status = 200, conditionalRequest) => {
   const bytes = Buffer.from(JSON.stringify(document));
   const headers = {
