@@ -225,7 +225,8 @@ internal sealed class SyntheticOfficialPlatform : IAsyncDisposable
         {
             try { await shutdown.CancelAsync().ConfigureAwait(false); }
             catch (Exception failure) { failures.Add(failure); }
-            Release(listener.Stop);
+            // Stop already unbinds the endpoint. Close once before another owner can bind it.
+            Release(listener.Close);
             if (pump is not null)
             {
                 try
@@ -258,7 +259,6 @@ internal sealed class SyntheticOfficialPlatform : IAsyncDisposable
         {
             // Every owner releases even if a preceding shutdown phase fails.
             // A cleanup failure cannot replace or hide the original failure.
-            Release(listener.Close);
             Release(shutdown.Dispose);
             Release(primaryBucket.Dispose);
         }

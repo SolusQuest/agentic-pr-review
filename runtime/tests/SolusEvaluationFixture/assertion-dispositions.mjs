@@ -526,9 +526,9 @@ function applyManagedDiagnosticSuccessor(record) {
   }
 }
 
-// Exact accepted test-only preview successors. Frozen ownership/origin records
+// Exact accepted test-only trusted proof successors. Frozen ownership/origin records
 // and ordinary composition bytes retain their meaning; these pins are not execution evidence.
-function applyOriginalRuntimePreviewFixtureSuccessor(record) {
+function applyTrustedProofFixtureSuccessors(record) {
   const successors = [
     [
       'runtime/tests/ActionHostTrustedProofPayload/AgenticPrReview.Runtime.ActionHostTrustedProofPayload.csproj',
@@ -544,6 +544,17 @@ function applyOriginalRuntimePreviewFixtureSuccessor(record) {
       'runtime/tests/AgenticPrReview.Runtime.Tests/Host/Action/TrustedProof/TrustedProofArchitectureTests.cs',
       'd16136ce7a36d70b139e7c9888937ab3855e75e45f5f79622358c86e1c259fda',
       '72b0992a5656f04eb4b7f9aabaa798e6d0bc64c7af40bd3fe515ccd35b040771',
+    ],
+    // The synthetic platform closes its listener once. Rebind only its current closure.
+    [
+      'runtime/tests/ActionHostVerifierFixture/SyntheticOfficialPlatform.cs',
+      'd4be13bae4b18e8da800eb3dad7f867d0a56670fac617a734d9cff8f0deb2907',
+      '5e528b2e37d108087feb59478ed430389ea63e7f943b9e350990f6e326c95f06',
+    ],
+    [
+      'runtime/tests/AgenticPrReview.Runtime.Tests/Host/Action/TrustedProof/TrustedProofArchitectureTests.cs',
+      '72b0992a5656f04eb4b7f9aabaa798e6d0bc64c7af40bd3fe515ccd35b040771',
+      '8fc28e45c5701c84acf751b1651ccfe1ff3cda2f9dfc167346c52cc67a7b8b98',
     ],
   ];
   for (const [path, previous, current] of successors) {
@@ -1068,7 +1079,7 @@ export function verifyR7AssertionSuccessor(repository) {
   applyProviderFixtureSuccessors(record, providerFixtures);
   applyProviderFixtureSuccessors(record, wideFixtures);
   applyManagedDiagnosticSuccessor(record);
-  applyOriginalRuntimePreviewFixtureSuccessor(record);
+  applyTrustedProofFixtureSuccessors(record);
   applyEmptyTerminalCleanupFixtureSuccessor(repository, record);
   applyEmptyTerminalCleanupRecoverySuccessor(repository, record);
   for (const row of record.historical_records) pinned(repository, row.path, row.sha256);
