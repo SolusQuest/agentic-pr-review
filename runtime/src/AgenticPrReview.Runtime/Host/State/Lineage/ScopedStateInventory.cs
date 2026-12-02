@@ -137,7 +137,9 @@ internal sealed class ScopedStateInventory
                 {
                     return ScopedStateInventoryResult.Fail(
                         LineageCodes.Conflict,
-                        StateReconciliationTerminal.Incomplete);
+                        list.CountSkew
+                            ? StateReconciliationTerminal.CensusUnstable
+                            : StateReconciliationTerminal.Incomplete);
                 }
 
                 if (!list.Succeeded ||

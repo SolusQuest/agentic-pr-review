@@ -111,8 +111,15 @@ internal static class PublicationRecoveryPersistence
                 attempt.Header.PredecessorIdentity,
                 observedCandidate.Header.ObjectIdentity))
         {
-            return IntentFailure(conflictTrace, StateConflictStage.IntentAnchor,
-                attemptResult.Succeeded ? RetainedStateTransactionCodes.Invalid : attemptResult.Code);
+            var stage = attemptResult.DiagnosticTerminal switch
+            {
+                StateReconciliationTerminal.NotCommitted => StateConflictStage.IntentAnchorUpload,
+                not null => StateConflictStage.IntentAnchorReadback,
+                _ => StateConflictStage.IntentAnchor,
+            };
+            return IntentFailure(conflictTrace, stage,
+                attemptResult.Succeeded ? RetainedStateTransactionCodes.Invalid : attemptResult.Code,
+                attemptResult.DiagnosticTerminal);
         }
 
         var persistedResult = await RestrictedStateService
@@ -883,9 +890,10 @@ internal static class PublicationRecoveryPersistence
 
     private static RetainedStateTransactionResult<
         PublicationIntentPersistenceResult> IntentFailure(
-        StateConflictTrace? trace, StateConflictStage stage, string code)
+        StateConflictTrace? trace, StateConflictStage stage, string code,
+        StateReconciliationTerminal? terminal = null)
     {
-        trace?.RecordCode(stage, code);
+        trace?.RecordReadback(stage, code, terminal);
         return RetainedStateTransactionResult<PublicationIntentPersistenceResult>.Fail(
             RetainedStateTransactionCodes.Conflict);
     }

@@ -49,6 +49,7 @@ internal sealed class ScriptedLocatorStore : IRestrictedStateStore
     internal System.Action? BeforeDelete { get; set; }
     internal System.Action? BeforeUpload { get; set; }
     internal System.Action<OpaqueStoreListRequest, int>? BeforeList { get; set; }
+    internal Func<OpaqueStoreListRequest, OpaqueStoreListResult?>? ListFault { get; set; }
     internal System.Action<OpaqueStoreUploadRequest, int>? AfterUpload { get; set; }
     internal bool ThrowAfterNextUpload { get; set; }
     internal System.Action? AfterDelete { get; set; }
@@ -262,6 +263,8 @@ internal sealed class ScriptedLocatorStore : IRestrictedStateStore
         {
             ListCalls++;
             BeforeList?.Invoke(request, ListCalls);
+            if (ListFault?.Invoke(request) is { } fault)
+                return Task.FromResult(fault);
             if (ListFailure != OpaqueStoreFailure.None)
             {
                 return Task.FromResult(

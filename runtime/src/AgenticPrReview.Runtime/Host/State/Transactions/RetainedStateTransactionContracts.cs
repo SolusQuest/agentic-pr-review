@@ -166,6 +166,8 @@ internal sealed record RetainedStateTransactionResult<T>(
     T? Value)
     where T : class
 {
+    internal StateReconciliationTerminal? DiagnosticTerminal { get; init; }
+
     internal bool Succeeded =>
         Value is not null &&
         (StringComparer.Ordinal.Equals(

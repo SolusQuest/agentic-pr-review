@@ -596,7 +596,8 @@ internal sealed partial class RetainedStateTransactionService
                 binding.ProducingRunIdentity,
                 binding.ProducingRunAttempt,
                 requiredPlatformExpiry,
-                cancellationToken)
+                cancellationToken,
+                reconcileAnchorCountSkew: request.ObjectClass == StateObjectClass.PublicationIntent)
             .ConfigureAwait(false);
         CryptographicOperations.ZeroMemory(persistedAnchor.Payload ?? []);
         if (!persistedAnchor.Succeeded ||
@@ -609,7 +610,10 @@ internal sealed partial class RetainedStateTransactionService
             CryptographicOperations.ZeroMemory(anchorPayload);
             CryptographicOperations.ZeroMemory(anchorEnvelope);
             return RetainedStateTransactionResult<
-                RetainedStateOpaqueWriteAttempt>.Fail(persistedAnchor.Code);
+                RetainedStateOpaqueWriteAttempt>.Fail(persistedAnchor.Code) with
+                {
+                    DiagnosticTerminal = persistedAnchor.DiagnosticTerminal,
+                };
         }
 
         try

@@ -126,6 +126,8 @@ internal sealed record OpaqueStoreListResult(
     ImmutableArray<OpaqueStoreObjectReference> Objects,
     bool Complete)
 {
+    internal bool CountSkew { get; init; }
+
     internal bool Succeeded =>
         Failure == OpaqueStoreFailure.None &&
         Complete &&

@@ -314,6 +314,10 @@ describe('W1 private Host framing', () => {
         'recovery-cleanup--cleanup-marker-readback--unavailable',
       ],
       [
+        reconciliation('publication-result-cleanup--cleanup-inventory--census-unstable'),
+        'publication-result-cleanup--cleanup-inventory--census-unstable',
+      ],
+      [
         reconciliation('acceptance-exact-head--exact-head-transport--none'),
         'acceptance-exact-head--exact-head-transport--none',
       ],
@@ -434,20 +438,23 @@ describe('W1 private Host framing', () => {
     });
   });
 
-  it('preserves the distinct incomplete reconciliation terminal', async () => {
-    const incomplete = reconciliationDiagnostic.replace(
-      '"terminal":"target_absent"',
-      '"terminal":"incomplete"',
-    );
-    const stream = new PassThrough();
-    const reading = readTrustedProofStderr(stream, 'measurement');
-    stream.end(`${githubBudgetReceipt}${controlBudgetReceipt}${incomplete}`);
+  it.each(['incomplete', 'census_unstable'])(
+    'preserves the %s reconciliation terminal',
+    async (terminal) => {
+      const diagnostic = reconciliationDiagnostic.replace(
+        '"terminal":"target_absent"',
+        `"terminal":"${terminal}"`,
+      );
+      const stream = new PassThrough();
+      const reading = readTrustedProofStderr(stream, 'measurement');
+      stream.end(`${githubBudgetReceipt}${controlBudgetReceipt}${diagnostic}`);
 
-    await expect(reading).resolves.toEqual({
-      budgetReceiptLines: [githubBudgetReceipt, controlBudgetReceipt],
-      stateReconciliationDiagnosticLine: incomplete,
-    });
-  });
+      await expect(reading).resolves.toEqual({
+        budgetReceiptLines: [githubBudgetReceipt, controlBudgetReceipt],
+        stateReconciliationDiagnosticLine: diagnostic,
+      });
+    },
+  );
 
   it.each([
     reconciliationDiagnostic + reconciliationDiagnostic,

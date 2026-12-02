@@ -13,7 +13,8 @@ internal sealed record RetainedStatePersistenceResult(
     byte[]? Payload,
     string? InventoryDigest,
     bool MayHaveCommitted,
-    OpaqueStoreObjectMetadata? ReturnedMetadata)
+    OpaqueStoreObjectMetadata? ReturnedMetadata,
+    StateReconciliationTerminal? DiagnosticTerminal = null)
 {
     internal bool Succeeded =>
         StringComparer.Ordinal.Equals(
@@ -41,8 +42,9 @@ internal sealed record RetainedStatePersistenceResult(
     internal static RetainedStatePersistenceResult Fail(
         string code,
         bool mayHaveCommitted = false,
-        OpaqueStoreObjectMetadata? returnedMetadata = null) =>
-        new(code, null, null, null, null, mayHaveCommitted, returnedMetadata);
+        OpaqueStoreObjectMetadata? returnedMetadata = null,
+        StateReconciliationTerminal? diagnosticTerminal = null) =>
+        new(code, null, null, null, null, mayHaveCommitted, returnedMetadata, diagnosticTerminal);
 }
 
 internal sealed class RetainedStatePersistence
@@ -171,7 +173,8 @@ internal sealed class RetainedStatePersistence
         string expectedProducingRunIdentity,
         long expectedProducingRunAttempt,
         long requiredPlatformExpiresAtUnixSeconds,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool reconcileAnchorCountSkew = false)
     {
         if (context is null ||
             access is null ||
@@ -253,7 +256,8 @@ internal sealed class RetainedStatePersistence
                 ? StateReconciliationTerminal.Cancelled
                 : StateReconciliationTerminal.NotCommitted);
             return RetainedStatePersistenceResult.Fail(
-                MapStoreFailure(upload.Failure));
+                MapStoreFailure(upload.Failure),
+                diagnosticTerminal: StateReconciliationTerminal.NotCommitted);
         }
 
         var returned = ExactReturnedMetadata(
@@ -293,6 +297,9 @@ internal sealed class RetainedStatePersistence
                 : StateReconciliationOutcome.OutcomeUnknown,
             exactReadBack);
 
+        var canRetryAnchorCensus = reconcileAnchorCountSkew &&
+            upload?.MutationState == OpaqueStoreMutationState.Committed &&
+            exactReadBack == StateReconciliationExactReadBack.Matched;
         for (var attempt = 0;
             attempt < ReconciliationAttempts;
             attempt++)
@@ -307,6 +314,16 @@ internal sealed class RetainedStatePersistence
             visibility.RecordObservation();
             if (!read.Succeeded || read.Snapshot is null)
             {
+                if (canRetryAnchorCensus &&
+                    read.DiagnosticTerminal == StateReconciliationTerminal.CensusUnstable &&
+                    attempt + 1 < ReconciliationAttempts)
+                {
+                    // Reobserve the full inventory without reissuing the acknowledged write.
+                    canRetryAnchorCensus = false;
+                    if (await visibility.WaitForNextObservationAsync().ConfigureAwait(false))
+                        continue;
+                }
+
                 if (StringComparer.Ordinal.Equals(
                         read.Code,
                         LineageCodes.Unavailable) &&
@@ -317,13 +334,14 @@ internal sealed class RetainedStatePersistence
                     continue;
                 }
 
-                visibility.ReportFailure(
-                    read.DiagnosticTerminal ??
-                        Terminal(MapLineageCode(read.Code)));
+                var code = MapLineageCode(read.Code);
+                var terminal = read.DiagnosticTerminal ?? Terminal(code);
+                visibility.ReportFailure(terminal);
                 return RetainedStatePersistenceResult.Fail(
-                    MapLineageCode(read.Code),
+                    code,
                     mayHaveCommitted: true,
-                    returnedMetadata: returned);
+                    returnedMetadata: returned,
+                    diagnosticTerminal: terminal);
             }
 
             try
@@ -337,7 +355,8 @@ internal sealed class RetainedStatePersistence
                     return RetainedStatePersistenceResult.Fail(
                         RetainedStateTransactionCodes.OutcomeUnknown,
                         mayHaveCommitted: true,
-                        returnedMetadata: returned);
+                        returnedMetadata: returned,
+                        diagnosticTerminal: StateReconciliationTerminal.Unavailable);
                 }
 
                 var all = snapshot.Authenticated
@@ -364,7 +383,8 @@ internal sealed class RetainedStatePersistence
                     return RetainedStatePersistenceResult.Fail(
                         RetainedStateTransactionCodes.Conflict,
                         mayHaveCommitted: true,
-                        returnedMetadata: returned);
+                        returnedMetadata: returned,
+                        diagnosticTerminal: StateReconciliationTerminal.Conflict);
                 }
 
                 if (all.Length == 0)
@@ -428,7 +448,8 @@ internal sealed class RetainedStatePersistence
         return RetainedStatePersistenceResult.Fail(
             RetainedStateTransactionCodes.OutcomeUnknown,
             mayHaveCommitted: true,
-            returnedMetadata: returned);
+            returnedMetadata: returned,
+            diagnosticTerminal: StateReconciliationTerminal.TargetAbsent);
     }
 
     internal async Task<RetainedStatePersistenceResult>
