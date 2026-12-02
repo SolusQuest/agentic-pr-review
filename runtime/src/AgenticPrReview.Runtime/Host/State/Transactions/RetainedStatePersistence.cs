@@ -297,9 +297,6 @@ internal sealed class RetainedStatePersistence
                 : StateReconciliationOutcome.OutcomeUnknown,
             exactReadBack);
 
-        var canRetryAnchorCensus = reconcileAnchorCountSkew &&
-            upload?.MutationState == OpaqueStoreMutationState.Committed &&
-            exactReadBack == StateReconciliationExactReadBack.Matched;
         for (var attempt = 0;
             attempt < ReconciliationAttempts;
             attempt++)
@@ -314,12 +311,13 @@ internal sealed class RetainedStatePersistence
             visibility.RecordObservation();
             if (!read.Succeeded || read.Snapshot is null)
             {
-                if (canRetryAnchorCensus &&
+                if (reconcileAnchorCountSkew &&
                     read.DiagnosticTerminal == StateReconciliationTerminal.CensusUnstable &&
                     attempt + 1 < ReconciliationAttempts)
                 {
-                    // Reobserve the full inventory without reissuing the acknowledged write.
-                    canRetryAnchorCensus = false;
+                    // The authenticated census below can settle a possible write
+                    // when its upload receipt or direct readback was unavailable.
+                    // Reobserve within the same schedule without repeating the write.
                     if (await visibility.WaitForNextObservationAsync().ConfigureAwait(false))
                         continue;
                 }
