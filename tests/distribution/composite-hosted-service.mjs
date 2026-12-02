@@ -13,6 +13,7 @@ const config = JSON.parse(await readFile(join(work, 'config.json'), 'utf8'));
 const archive = await readFile(config.archive),
   runtime = await readFile(config.runtime);
 const receipt = config.map.payload;
+const actionTree = 'd'.repeat(40);
 const metadata = Object.fromEntries(
   Object.entries(config.assetSha1).map(([relative, sha]) => [
     relative,
@@ -34,6 +35,11 @@ metadata['payload-map.json'] = {
     .update(mapBytes)
     .digest('hex'),
 };
+const tree = Object.values(metadata).map((row) => ({
+  ...row,
+  mode: '100644',
+  type: 'blob',
+}));
 let origin;
 const platform = createOfficialPlatform(() => origin);
 const errors = [];
@@ -63,23 +69,27 @@ const server = createServer((request, response) => {
     }
     if (await platform.handle(request, response)) return;
     const prefix = '/repos/' + repository;
-    if (request.url.startsWith(prefix + '/contents/')) {
+    if (config.pairSha256) {
+      let document;
+      if (request.url === prefix + '/git/commits/' + config.actionSource)
+        document = { sha: config.actionSource, tree: { sha: actionTree } };
+      else if (request.url === prefix + '/git/trees/' + actionTree + '?recursive=1')
+        document = { sha: actionTree, truncated: false, tree };
+      if (document) {
+        assert.equal(request.method, 'GET');
+        assert.equal(request.headers.authorization, undefined);
+        assert.equal(request.headers.accept, 'application/vnd.github+json');
+        send(response, document);
+        return;
+      }
+    } else if (request.url.startsWith(prefix + '/contents/')) {
+      // The pinned historical bundle still looks up each file separately.
       const relative = request.url
         .slice((prefix + '/contents/.github/actions/agentic-pr-review/').length)
         .split('?')[0];
       assert.equal(new URL(request.url, origin).searchParams.get('ref'), config.actionSource);
       assert.ok(metadata[relative]);
-      const row = metadata[relative];
-      if (config.pairSha256 && row.size <= 1024 * 1024) {
-        const bytes = await readFile(join(config.repo, row.path));
-        assert.equal(bytes.length, row.size);
-        const content =
-          bytes
-            .toString('base64')
-            .match(/.{1,60}/g)
-            .join('\n') + '\n';
-        send(response, { ...row, content, encoding: 'base64' });
-      } else send(response, { ...row, content: '', encoding: 'none' });
+      send(response, { ...metadata[relative], content: '', encoding: 'none' });
       return;
     }
     if (request.url === prefix + '/releases/tags/' + config.map.tag) {

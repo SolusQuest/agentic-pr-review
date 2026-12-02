@@ -42,6 +42,7 @@ const bundle = await readFile(
 assert.match(bundle.toString('utf8'), /WRAPPER_BUILD_DISCRIMINATOR = "r7-d0"/u);
 const repository = 'SolusQuest/agentic-pr-review';
 const actionT = 'b'.repeat(40),
+  actionTree = 'd'.repeat(40),
   builderW = 'c'.repeat(40);
 assert.notEqual(actionT, receipt.identity.sourceCommit);
 assert.notEqual(builderW, receipt.identity.sourceCommit);
@@ -139,8 +140,9 @@ async function run(name, options = {}) {
   ]) {
     const bytes = await readFile(join(action, relative));
     metadata[relative] = {
-      type: 'file',
       path: '.github/actions/agentic-pr-review/' + relative,
+      mode: '100644',
+      type: 'blob',
       size: bytes.length,
       sha: createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex'),
     };
@@ -173,6 +175,11 @@ async function run(name, options = {}) {
   let runtimeStarted = false;
   const platform = createOfficialPlatform(() => `http://127.0.0.1:${server.address().port}`);
   const serverErrors = [];
+  const prefix = '/repos/' + repository;
+  const sourceTagRoute = prefix + '/commits/' + receipt.identity.releaseVersion;
+  const sourceCommitRoute = prefix + '/git/commits/' + actionT;
+  const sourceTreeRoute = prefix + '/git/trees/' + actionTree + '?recursive=1';
+  const sourceRoutes = [sourceCommitRoute, sourceTreeRoute];
   const handleRequest = async (request, response) => {
     if (await platform.handle(request, response)) return;
     requests.push(request.url);
@@ -206,23 +213,16 @@ async function run(name, options = {}) {
       } else response.end(runtimeArchive);
       return;
     }
-    const prefix = '/repos/' + repository;
     let document;
-    if (request.url === prefix + '/commits/' + receipt.identity.releaseVersion) {
+    if (request.url === sourceTagRoute) {
       assert.equal(request.headers.accept, 'application/vnd.github+json');
       document = { sha: actionT };
-    } else if (request.url.startsWith(prefix + '/contents/')) {
-      const relative = request.url
-        .slice((prefix + '/contents/.github/actions/agentic-pr-review/').length)
-        .split('?')[0];
-      assert.equal(new URL(request.url, 'http://fixture').searchParams.get('ref'), actionT);
-      document = metadata[relative];
-      // Real checked bundle exceeds 1 MB: generic Contents JSON is unsupported.
-      if (request.headers.accept !== 'application/vnd.github.object+json') {
-        response.writeHead(415).end();
-        return;
-      }
-      document = { ...document, content: '', encoding: 'none' };
+    } else if (request.url === sourceCommitRoute) {
+      assert.equal(request.headers.accept, 'application/vnd.github+json');
+      document = { sha: actionT, tree: { sha: actionTree } };
+    } else if (request.url === sourceTreeRoute) {
+      assert.equal(request.headers.accept, 'application/vnd.github+json');
+      document = { sha: actionTree, truncated: false, tree: Object.values(metadata) };
     } else if (request.url === prefix + '/releases/tags/' + map.tag)
       document = { id: 123, tag_name: map.tag, draft: false };
     else if (request.url === prefix + '/releases/123/assets?per_page=100')
@@ -500,6 +500,7 @@ async function run(name, options = {}) {
         }
         if (options.unbound || options.wrongRef || options.wrongRepository)
           assert.equal(requests.length, 0);
+        if (options.contentMismatch) assert.deepEqual(requests, sourceRoutes);
         if (options.unbound)
           assert.match(publicText, /Unable to prepare the managed review payload/u);
         if (options.unsupportedRuntime || options.payloadSubstitution) {
@@ -628,6 +629,13 @@ async function run(name, options = {}) {
             .length,
           1,
         );
+      }
+      if (options.tag || options.largeMap || name === 'exact-sha') {
+        const round = options.tag ? [sourceTagRoute, ...sourceRoutes] : sourceRoutes;
+        const actual = requests.filter(
+          (route) => route === sourceTagRoute || sourceRoutes.includes(route),
+        );
+        assert.deepEqual(actual, [...round, ...round]);
       }
       results.push({
         name,
