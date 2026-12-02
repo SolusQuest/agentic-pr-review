@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 
 // The release-binding merge supplies the actual T before this route is pushed.
-export const exactRunnerAction = '3d0a2fe2f875deff5e50d5dd04503e94b333114f';
+export const exactRunnerAction = '1827745d3dd5fd7a62ff14b86f0474f49ee58862';
 const runnerRoot = '${{ runner.temp }}/r7-v2-inputs';
 const runnerCases = [
   ['valid', '344'],
