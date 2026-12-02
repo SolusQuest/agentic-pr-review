@@ -224,7 +224,10 @@ public sealed class PreviewStateConflictTraceTests
 
     [Theory]
     [InlineData("transient-skew", 1, true)]
-    [InlineData("persistent-skew", 2, false)]
+    [InlineData("two-transient-skews", 2, true)]
+    [InlineData("upload-reply-lost", 2, true)]
+    [InlineData("exact-readback-unavailable", 2, true)]
+    [InlineData("persistent-skew", 3, false)]
     [InlineData("duplicate", 1, false)]
     [InlineData("incomplete", 1, false)]
     public async Task RestoredPublicationIntentReconcilesOnlyTransientAnchorCensusSkew(
@@ -271,20 +274,29 @@ public sealed class PreviewStateConflictTraceTests
         OpaqueStoreObjectMetadata? anchor = null;
         var observations = 0;
         var faults = 0;
+        store.ThrowAfterNextUpload = scenario == "upload-reply-lost";
         store.AfterUpload = (request, call) =>
         {
-            if (call == uploads + 1)
-                anchor = store.Objects.Single(item => item.Reference.Name == request.Name &&
-                    item.EncryptedObjectDigest == request.EncryptedObjectDigest);
+            if (call != uploads + 1)
+                return;
+            anchor = store.Objects.Single(item => item.Reference.Name == request.Name &&
+                item.EncryptedObjectDigest == request.EncryptedObjectDigest);
+            if (scenario == "exact-readback-unavailable")
+                store.ReadBackFailure = OpaqueStoreFailure.NotFound;
         };
         store.ListFault = request =>
         {
             if (anchor is null || request.Name != anchor.Reference.Name)
                 return null;
             observations++;
+            if (scenario == "exact-readback-unavailable")
+                store.ReadBackFailure = OpaqueStoreFailure.None;
             var refusal = scenario switch
             {
                 "transient-skew" when observations == 1 =>
+                    OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete) with { CountSkew = true },
+                "two-transient-skews" or "upload-reply-lost" or "exact-readback-unavailable"
+                    when observations <= 2 =>
                     OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete) with { CountSkew = true },
                 "persistent-skew" =>
                     OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete) with { CountSkew = true },
