@@ -176,7 +176,7 @@ internal sealed class RetainedStatePersistence
         long expectedProducingRunAttempt,
         long requiredPlatformExpiresAtUnixSeconds,
         CancellationToken cancellationToken,
-        bool reconcileAnchorCountSkew = false)
+        bool reconcileTransientCensus = false)
     {
         if (context is null ||
             access is null ||
@@ -257,9 +257,13 @@ internal sealed class RetainedStatePersistence
             failed.ReportFailure(upload.Failure == OpaqueStoreFailure.Cancelled
                 ? StateReconciliationTerminal.Cancelled
                 : StateReconciliationTerminal.NotCommitted);
+            var code = MapStoreFailure(upload.Failure);
             return RetainedStatePersistenceResult.Fail(
-                MapStoreFailure(upload.Failure),
-                diagnosticTerminal: StateReconciliationTerminal.NotCommitted);
+                code,
+                diagnosticTerminal: StateReconciliationTerminal.NotCommitted,
+                diagnosticSubstage: code == RetainedStateTransactionCodes.Conflict
+                    ? StateReconciliationStage.UploadNotCommitted
+                    : StateReconciliationStage.Unclassified);
         }
 
         var returned = ExactReturnedMetadata(
@@ -313,13 +317,13 @@ internal sealed class RetainedStatePersistence
             visibility.RecordObservation();
             if (!read.Succeeded || read.Snapshot is null)
             {
-                if (reconcileAnchorCountSkew &&
-                    read.DiagnosticTerminal == StateReconciliationTerminal.CensusUnstable &&
+                if (reconcileTransientCensus &&
+                    (read.DiagnosticTerminal == StateReconciliationTerminal.CensusUnstable ||
+                     read.DiagnosticSubstage == StateReconciliationStage.AnchorListDuplicateRepeatedAfterRefresh) &&
                     attempt + 1 < ReconciliationAttempts)
                 {
-                    // The authenticated census below can settle a possible write
-                    // when its upload receipt or direct readback was unavailable.
-                    // Reobserve within the same schedule without repeating the write.
+                    // Only typed census instability warrants another read. A
+                    // possible write is settled without repeating its dispatch.
                     if (await visibility.WaitForNextObservationAsync().ConfigureAwait(false))
                         continue;
                 }

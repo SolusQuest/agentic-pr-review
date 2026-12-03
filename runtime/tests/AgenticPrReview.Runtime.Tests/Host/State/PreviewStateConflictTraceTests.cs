@@ -223,6 +223,135 @@ public sealed class PreviewStateConflictTraceTests
     }
 
     [Theory]
+    [InlineData("count-skew", 1, true)]
+    [InlineData("count-skew", 2, true)]
+    [InlineData("count-skew", 3, false)]
+    [InlineData("compatible-duplicate", 1, true)]
+    [InlineData("compatible-duplicate", 2, true)]
+    [InlineData("compatible-duplicate", 3, false)]
+    [InlineData("changed-descriptor", 1, false)]
+    [InlineData("missing-descriptor", 1, false)]
+    [InlineData("unclassified-duplicate", 1, false)]
+    [InlineData("incomplete", 1, false)]
+    [InlineData("upload-conflict", 0, false)]
+    public async Task IntentCleanupReobservesOnlyTypedTransientMarkerCensusWithoutReplayingWrites(
+        string scenario, int expectedFaults, bool shouldAuthorize)
+    {
+        var fixture = await RetainedStateTransactionEndToEndTests.CreateFixtureAsync();
+        using var support = fixture.Support;
+        using var context = fixture.Context;
+        var candidate = await PersistSyntheticCandidateAsync(fixture);
+        using var prepared = candidate.Prepared;
+        var publisher = new FakePublisherTransportFactory();
+        publisher.Transport.Enqueue();
+        using var evaluation = await new PublicationRecoveryService(new StickyCommentPublisher(publisher))
+            .ClassifyBeforeProviderAsync(fixture.Launch.Inputs.GitHubToken!, fixture.Invocation,
+                fixture.PublicationScope, context, CancellationToken.None);
+        Assert.Equal(PublicationRecoveryAction.ResumeBeforeIntent, evaluation.Decision.Action);
+        Assert.False(evaluation.Decision.AllowsProvider);
+
+        var store = fixture.Store;
+        var before = store.Objects;
+        var uploads = store.UploadCalls;
+        var deletes = store.DeleteCalls;
+        var delaysBefore = fixture.Time.ScheduledDelays.Count;
+        var added = new List<OpaqueStoreObjectMetadata>();
+        OpaqueStoreObjectMetadata? marker = null;
+        var faults = 0;
+        if (scenario == "upload-conflict")
+        {
+            store.FailUploadOnUploadCall = uploads + 3;
+            store.ScheduledUploadFailure = OpaqueStoreFailure.Conflict;
+            store.ScheduledUploadMutationState = OpaqueStoreMutationState.NotCommitted;
+        }
+        store.AfterUpload = (request, call) =>
+        {
+            var created = store.Objects.SingleOrDefault(item => item.Reference.Name == request.Name &&
+                item.EncryptedObjectDigest == request.EncryptedObjectDigest);
+            if (created is not null)
+                added.Add(created);
+            if (call == uploads + 3)
+                marker = created;
+        };
+        store.ListFault = request =>
+        {
+            if (marker is null || request.Name != marker.Reference.Name || faults >= expectedFaults)
+                return null;
+            faults++;
+            return scenario switch
+            {
+                "count-skew" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete) with { CountSkew = true },
+                "compatible-duplicate" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Duplicate) with
+                {
+                    DuplicateReason = OpaqueStoreListDuplicateReason.RepeatedAfterRefresh,
+                },
+                "changed-descriptor" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Duplicate) with
+                {
+                    DuplicateReason = OpaqueStoreListDuplicateReason.DescriptorChanged,
+                },
+                "missing-descriptor" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Duplicate) with
+                {
+                    DuplicateReason = OpaqueStoreListDuplicateReason.DescriptorMissing,
+                },
+                "unclassified-duplicate" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Duplicate),
+                _ => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete),
+            };
+        };
+        var deletionOrder = new List<(bool AnchorPresent, bool MarkerPresent)>();
+        void ObserveDelete()
+        {
+            deletionOrder.Add((store.Objects.Contains(added[0]), store.Objects.Contains(marker!)));
+            store.AfterDelete = ObserveDelete;
+        }
+        store.AfterDelete = ObserveDelete;
+
+        var trace = new StateConflictTrace();
+        var result = await PublicationRecoveryPersistence.PersistIntentAndAuthorizeAsync(
+            context, evaluation, CancellationToken.None, trace);
+        using var intent = result.Value;
+
+        Assert.Equal(shouldAuthorize, result.Succeeded);
+        Assert.Equal(expectedFaults, faults);
+        Assert.Equal(uploads + 3, store.UploadCalls);
+        Assert.Equal(scenario == "upload-conflict" ? 2 : 3, added.Count);
+        Assert.Equal(0, publisher.Transport.Creates);
+        Assert.Equal(0, publisher.Transport.Updates);
+        IEnumerable<TimeSpan> expectedDelays = scenario is "count-skew" or "compatible-duplicate"
+            ? new[] { TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10) }.Take(Math.Min(expectedFaults, 2))
+            : [];
+        Assert.Equal(expectedDelays, fixture.Time.ScheduledDelays.Skip(delaysBefore));
+        if (shouldAuthorize)
+        {
+            Assert.NotNull(intent);
+            Assert.Equal(deletes + 2, store.DeleteCalls);
+            Assert.Equal(new[] { (false, true), (false, false) }, deletionOrder);
+            Assert.Equal(added[1], Assert.Single(store.Objects.Except(before)));
+            return;
+        }
+
+        Assert.Equal(RetainedStateTransactionCodes.Conflict, result.Code);
+        Assert.Equal(deletes, store.DeleteCalls);
+        Assert.Empty(deletionOrder);
+        Assert.True(added.ToHashSet().SetEquals(store.Objects.Except(before)));
+        var reason = scenario switch
+        {
+            "count-skew" => StateConflictReason.CensusIncomplete,
+            "incomplete" => StateConflictReason.Incomplete,
+            _ => StateConflictReason.Conflict,
+        };
+        var substage = scenario switch
+        {
+            "compatible-duplicate" => StateReconciliationStage.CleanupMarkerListDuplicateRepeatedAfterRefresh,
+            "changed-descriptor" => StateReconciliationStage.CleanupMarkerListDuplicateDescriptorChanged,
+            "missing-descriptor" => StateReconciliationStage.CleanupMarkerListDuplicateDescriptorMissing,
+            "unclassified-duplicate" => StateReconciliationStage.CleanupMarkerListDuplicate,
+            "upload-conflict" => StateReconciliationStage.CleanupMarkerUploadNotCommitted,
+            _ => StateReconciliationStage.Unclassified,
+        };
+        Assert.Equal((StateConflictStage.IntentCleanupPersistence, reason, substage), trace.ReadWithSubstage());
+    }
+
+    [Theory]
     [InlineData("transient-skew", 1, true, true)]
     [InlineData("two-transient-skews", 2, true, true)]
     [InlineData("upload-reply-lost", 2, true, true)]

@@ -597,7 +597,7 @@ internal sealed partial class RetainedStateTransactionService
                 binding.ProducingRunAttempt,
                 requiredPlatformExpiry,
                 cancellationToken,
-                reconcileAnchorCountSkew: request.ObjectClass == StateObjectClass.PublicationIntent)
+                reconcileTransientCensus: request.ObjectClass == StateObjectClass.PublicationIntent)
             .ConfigureAwait(false);
         CryptographicOperations.ZeroMemory(persistedAnchor.Payload ?? []);
         if (!persistedAnchor.Succeeded ||
@@ -4251,9 +4251,11 @@ internal sealed partial class RetainedStateTransactionService
         CancellationToken cancellationToken,
         StateConflictTrace? conflictTrace = null)
     {
-        RetainedStateCleanupResult Fail(StateConflictStage stage, string code)
+        RetainedStateCleanupResult Fail(StateConflictStage stage, string code,
+            StateReconciliationTerminal? terminal = null,
+            StateReconciliationStage substage = StateReconciliationStage.Unclassified)
         {
-            conflictTrace?.RecordCode(stage, code);
+            conflictTrace?.RecordReadback(stage, code, terminal, substage);
             return new(null, Completed: false, code);
         }
 
@@ -4402,12 +4404,14 @@ internal sealed partial class RetainedStateTransactionService
                         binding.ProducingRunIdentity,
                         binding.ProducingRunAttempt,
                         requiredPlatformExpiry,
-                        cancellationToken)
+                        cancellationToken,
+                        reconcileTransientCensus: true)
                     .ConfigureAwait(false);
                 CryptographicOperations.ZeroMemory(persisted.Payload ?? []);
                 if (!persisted.Succeeded || persisted.Metadata is null)
                 {
-                    return Fail(StateConflictStage.IntentCleanupPersistence, persisted.Code);
+                    return Fail(StateConflictStage.IntentCleanupPersistence, persisted.Code,
+                        persisted.DiagnosticTerminal, persisted.DiagnosticSubstage);
                 }
 
                 cleanupMetadata = persisted.Metadata;

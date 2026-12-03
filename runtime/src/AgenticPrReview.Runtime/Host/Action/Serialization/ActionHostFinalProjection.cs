@@ -75,7 +75,17 @@ internal static partial class ActionHostJsonCodec
                     StateReconciliationStage.AnchorMetadataConflict or
                     StateReconciliationStage.AnchorDownloadConflict or
                     StateReconciliationStage.AnchorInventoryOverflow or
-                    StateReconciliationStage.AnchorMultipleExactMatches))
+                    StateReconciliationStage.AnchorMultipleExactMatches) or
+                (StateConflictStage.IntentCleanupPersistence, StateReconciliationStage.CleanupMarkerUploadNotCommitted or
+                    StateReconciliationStage.CleanupMarkerListDuplicate or
+                    StateReconciliationStage.CleanupMarkerListDuplicateDescriptorMissing or
+                    StateReconciliationStage.CleanupMarkerListDuplicateDescriptorChanged or
+                    StateReconciliationStage.CleanupMarkerListDuplicateRepeatedAfterRefresh or
+                    StateReconciliationStage.CleanupMarkerListConflict or
+                    StateReconciliationStage.CleanupMarkerMetadataConflict or
+                    StateReconciliationStage.CleanupMarkerDownloadConflict or
+                    StateReconciliationStage.CleanupMarkerInventoryOverflow or
+                    StateReconciliationStage.CleanupMarkerMultipleExactMatches))
             {
                 summary += "State diagnostic substage: " + Enum.GetName(substage) + "\n";
             }
