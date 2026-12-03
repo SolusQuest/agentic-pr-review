@@ -8,7 +8,8 @@ namespace AgenticPrReview.Runtime.Host.State.Lineage;
 internal sealed record ScopedStateInventoryResult(
     string Code,
     ScopedStateInventorySnapshot? Snapshot,
-    StateReconciliationTerminal? DiagnosticTerminal)
+    StateReconciliationTerminal? DiagnosticTerminal,
+    StateReconciliationStage DiagnosticSubstage = StateReconciliationStage.Unclassified)
 {
     internal bool Succeeded =>
         StringComparer.Ordinal.Equals(Code, LineageCodes.Ready) &&
@@ -20,8 +21,9 @@ internal sealed record ScopedStateInventoryResult(
 
     internal static ScopedStateInventoryResult Fail(
         string code,
-        StateReconciliationTerminal? diagnosticTerminal = null) =>
-        new(code, null, diagnosticTerminal);
+        StateReconciliationTerminal? diagnosticTerminal = null,
+        StateReconciliationStage diagnosticSubstage = StateReconciliationStage.Unclassified) =>
+        new(code, null, diagnosticTerminal, diagnosticSubstage);
 }
 
 internal sealed class ScopedStateInventory
@@ -147,7 +149,13 @@ internal sealed class ScopedStateInventory
                 {
                     return ScopedStateInventoryResult.Fail(
                         MapFailure(list.Failure),
-                        DiagnosticTerminal(list.Failure));
+                        DiagnosticTerminal(list.Failure),
+                        list.Failure switch
+                        {
+                            OpaqueStoreFailure.Duplicate => StateReconciliationStage.AnchorListDuplicate,
+                            OpaqueStoreFailure.Conflict => StateReconciliationStage.AnchorListConflict,
+                            _ => StateReconciliationStage.Unclassified,
+                        });
                 }
 
                 foreach (var reference in list.Objects.OrderBy(
@@ -173,7 +181,8 @@ internal sealed class ScopedStateInventory
                     {
                         return ScopedStateInventoryResult.Fail(
                             MapFailure(metadata.Failure),
-                            DiagnosticTerminal(metadata.Failure, exactCleanup));
+                            DiagnosticTerminal(metadata.Failure, exactCleanup),
+                            ConflictSubstage(metadata.Failure, StateReconciliationStage.AnchorMetadataConflict));
                     }
 
                     if (metadata.Metadata.Size >
@@ -186,7 +195,8 @@ internal sealed class ScopedStateInventory
                     if (references.Count > LineageFormat.MaximumScopedObjects)
                     {
                         return ScopedStateInventoryResult.Fail(
-                            LineageCodes.Conflict);
+                            LineageCodes.Conflict,
+                            diagnosticSubstage: StateReconciliationStage.AnchorInventoryOverflow);
                     }
                 }
             }
@@ -219,7 +229,8 @@ internal sealed class ScopedStateInventory
 
                     return ScopedStateInventoryResult.Fail(
                         MapFailure(download.Failure),
-                        DiagnosticTerminal(download.Failure, exactCleanup));
+                        DiagnosticTerminal(download.Failure, exactCleanup),
+                        ConflictSubstage(download.Failure, StateReconciliationStage.AnchorDownloadConflict));
                 }
 
                 if (!StateControlEnvelopeV1Codec.TryDecrypt(
@@ -327,6 +338,10 @@ internal sealed class ScopedStateInventory
             OpaqueStoreFailure.Cleanup => LineageCodes.CleanupFailed,
             _ => LineageCodes.Unavailable,
         };
+
+    private static StateReconciliationStage ConflictSubstage(
+        OpaqueStoreFailure failure, StateReconciliationStage stage) =>
+        MapFailure(failure) == LineageCodes.Conflict ? stage : StateReconciliationStage.Unclassified;
 
     private static StateReconciliationTerminal? DiagnosticTerminal(
         OpaqueStoreFailure failure, bool exactCleanup = false) => failure switch

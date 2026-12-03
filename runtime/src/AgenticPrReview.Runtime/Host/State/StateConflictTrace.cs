@@ -114,6 +114,12 @@ internal enum StateReconciliationStage
     AcceptanceReceipt,
     OwnedCancellation,
     OwnedException,
+    AnchorListDuplicate,
+    AnchorListConflict,
+    AnchorMetadataConflict,
+    AnchorDownloadConflict,
+    AnchorInventoryOverflow,
+    AnchorMultipleExactMatches,
 }
 
 internal enum StateReconciliationDetail
@@ -147,7 +153,7 @@ internal enum StateReconciliationDetail
 internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
 {
     private readonly object gate = new();
-    private (StateConflictStage Stage, StateConflictReason Reason)? first;
+    private (StateConflictStage Stage, StateConflictReason Reason, StateReconciliationStage Substage)? first;
     private (StateReconciliationStage Stage, StateReconciliationDetail Detail, StateReconciliationTerminal? Terminal)? reconciliation;
     private StateReconciliationDetail detail;
     private StateReconciliationTerminal? terminal;
@@ -198,17 +204,26 @@ internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
         lock (gate) return reconciliation ?? (StateReconciliationStage.Unclassified, StateReconciliationDetail.NoDetail, null);
     }
 
-    internal void Record(StateConflictStage stage, StateConflictReason reason)
+    internal void Record(StateConflictStage stage, StateConflictReason reason,
+        StateReconciliationStage substage = StateReconciliationStage.Unclassified)
     {
-        lock (gate) first ??= (stage, reason);
+        lock (gate) first ??= (stage, reason, substage);
     }
 
     internal (StateConflictStage Stage, StateConflictReason Reason) Read()
     {
-        lock (gate) return first ?? (StateConflictStage.Unclassified, StateConflictReason.Unknown);
+        var (stage, reason, _) = ReadWithSubstage();
+        return (stage, reason);
     }
 
-    internal void RecordCode(StateConflictStage stage, string code) => Record(stage, code switch
+    internal (StateConflictStage Stage, StateConflictReason Reason, StateReconciliationStage Substage) ReadWithSubstage()
+    {
+        lock (gate) return first ??
+            (StateConflictStage.Unclassified, StateConflictReason.Unknown, StateReconciliationStage.Unclassified);
+    }
+
+    internal void RecordCode(StateConflictStage stage, string code,
+        StateReconciliationStage substage = StateReconciliationStage.Unclassified) => Record(stage, code switch
     {
         LocatorCodes.Conflict or LineageCodes.Conflict or AcceptedStateCodes.Conflict or
             RetainedStateTransactionCodes.Conflict => StateConflictReason.Conflict,
@@ -233,18 +248,19 @@ internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
         LocatorCodes.AccessDenied or LineageCodes.AccessDenied or AcceptedStateCodes.AccessDenied or
             RetainedStateTransactionCodes.AccessDenied => StateConflictReason.Denied,
         _ => StateConflictReason.Unknown,
-    });
+    }, substage);
 
     internal void RecordLineage(StateConflictStage stage, LineageReadOnlyObservationResult result) =>
         RecordReadback(stage, result.Code, result.DiagnosticTerminal);
 
-    internal void RecordReadback(StateConflictStage stage, string code, StateReconciliationTerminal? terminal)
+    internal void RecordReadback(StateConflictStage stage, string code, StateReconciliationTerminal? terminal,
+        StateReconciliationStage substage = StateReconciliationStage.Unclassified)
     {
         if (terminal == StateReconciliationTerminal.CensusUnstable)
             Record(stage, StateConflictReason.CensusIncomplete);
         else if (terminal == StateReconciliationTerminal.Incomplete)
             Record(stage, StateConflictReason.Incomplete);
         else
-            RecordCode(stage, code);
+            RecordCode(stage, code, substage);
     }
 }

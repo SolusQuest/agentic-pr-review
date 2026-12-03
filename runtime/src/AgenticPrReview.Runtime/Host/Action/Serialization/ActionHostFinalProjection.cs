@@ -58,9 +58,24 @@ internal static partial class ActionHostJsonCodec
             summary += "Runtime diagnostic: " + diagnostic.Render() + "\n";
         if (stateConflictTrace is not null && completion.Status == ActionHostStatus.StateConflict)
         {
-            var (stage, reason) = stateConflictTrace.Read();
+            var (stage, reason, substage) = stateConflictTrace.ReadWithSubstage();
             summary += "State diagnostic: stage=" + (Enum.GetName(stage) ?? nameof(StateConflictStage.Unclassified)) +
                 ";reason=" + (Enum.GetName(reason) ?? nameof(StateConflictReason.Unknown)) + "\n";
+            if (reason == StateConflictReason.Conflict && (stage, substage) is
+                (StateConflictStage.PublicationResult, StateReconciliationStage.PublicationResultCandidate or
+                    StateReconciliationStage.PublicationResultOwnership or
+                    StateReconciliationStage.PublicationResultPrepare or
+                    StateReconciliationStage.PublicationResultPersist or
+                    StateReconciliationStage.PublicationResultCleanup) or
+                (StateConflictStage.IntentAnchorReadback, StateReconciliationStage.AnchorListDuplicate or
+                    StateReconciliationStage.AnchorListConflict or
+                    StateReconciliationStage.AnchorMetadataConflict or
+                    StateReconciliationStage.AnchorDownloadConflict or
+                    StateReconciliationStage.AnchorInventoryOverflow or
+                    StateReconciliationStage.AnchorMultipleExactMatches))
+            {
+                summary += "State diagnostic substage: " + Enum.GetName(substage) + "\n";
+            }
         }
         else if (stateConflictTrace is not null && completion.Status == ActionHostStatus.OutcomeAmbiguous)
         {

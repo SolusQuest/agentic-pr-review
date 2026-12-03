@@ -167,6 +167,7 @@ internal sealed record RetainedStateTransactionResult<T>(
     where T : class
 {
     internal StateReconciliationTerminal? DiagnosticTerminal { get; init; }
+    internal StateReconciliationStage DiagnosticSubstage { get; init; } = StateReconciliationStage.Unclassified;
 
     internal bool Succeeded =>
         Value is not null &&

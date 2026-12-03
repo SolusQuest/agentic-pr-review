@@ -108,11 +108,12 @@ public sealed partial class ActionHostCompositionTests
     [InlineData("success")]
     [InlineData("not-committed")]
     [InlineData("outcome-unknown")]
+    [InlineData("conflict")]
     public async Task PostPublicationTraceDoesNotChangeAcceptanceOrMutationCounts(string outcome)
     {
         OpaqueStoreMutationState? failure = outcome switch
         {
-            "not-committed" => OpaqueStoreMutationState.NotCommitted,
+            "not-committed" or "conflict" => OpaqueStoreMutationState.NotCommitted,
             "outcome-unknown" => OpaqueStoreMutationState.OutcomeUnknown,
             _ => null,
         };
@@ -140,9 +141,12 @@ public sealed partial class ActionHostCompositionTests
                     priorObjects = store.Objects;
                     store.FailUploadOnUploadCall = resultUpload;
                     store.ScheduledUploadMutationState = mutationState;
-                    store.ScheduledUploadFailure = mutationState == OpaqueStoreMutationState.OutcomeUnknown
-                        ? OpaqueStoreFailure.OutcomeUnknown
-                        : OpaqueStoreFailure.Io;
+                    store.ScheduledUploadFailure = outcome switch
+                    {
+                        "conflict" => OpaqueStoreFailure.Conflict,
+                        "outcome-unknown" => OpaqueStoreFailure.OutcomeUnknown,
+                        _ => OpaqueStoreFailure.Io,
+                    };
                     if (mutationState == OpaqueStoreMutationState.OutcomeUnknown)
                         store.HideFailedUploadForNextLists = 128;
                 }
@@ -172,11 +176,22 @@ public sealed partial class ActionHostCompositionTests
         var trace = new StateConflictTrace();
         var observed = await RunAsync(trace);
         Assert.Equal(await RunAsync(null), observed);
-        Assert.Equal(failure.HasValue ? ActionHostStatus.OutcomeAmbiguous : ActionHostStatus.Reviewed, observed.Status);
+        Assert.Equal(outcome switch
+        {
+            "success" => ActionHostStatus.Reviewed,
+            "conflict" => ActionHostStatus.StateConflict,
+            _ => ActionHostStatus.OutcomeAmbiguous,
+        }, observed.Status);
         Assert.Equal(
-            (failure.HasValue ? StateReconciliationStage.PublicationResultPersist : StateReconciliationStage.Unclassified,
+            (failure.HasValue && outcome != "conflict"
+                ? StateReconciliationStage.PublicationResultPersist : StateReconciliationStage.Unclassified,
                 StateReconciliationDetail.NoDetail, (StateReconciliationTerminal?)null),
             trace.ReadReconciliation());
+        if (outcome == "conflict")
+        {
+            Assert.Equal((StateConflictStage.PublicationResult, StateConflictReason.Conflict,
+                StateReconciliationStage.PublicationResultPersist), trace.ReadWithSubstage());
+        }
     }
 
     [Theory]

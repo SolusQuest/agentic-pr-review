@@ -416,6 +416,104 @@ public sealed class GitHubArtifactRestConformanceTests
         transport.AssertComplete();
     }
 
+    [Fact]
+    public async Task CrossPageIdenticalDescriptorDiscardsTheCensusBeforeOneFreshRead()
+    {
+        var (first, overlap) = OverlappingCensus();
+        var transport = new CensusTransport((1, first), (2, overlap),
+            (1, Census(101, 101, 100, "other")),
+            (2, Census(101, 201, 1, "opaque")));
+        using var store = transport.CreateStore();
+
+        var result = await store.ListExactAsync(new(new("opaque"), 8), default);
+
+        Assert.True(result.Complete);
+        Assert.Equal("201", Assert.Single(result.Objects).ObjectId.Value);
+        Assert.Equal(4, store.Rest.Budget.Requests);
+        transport.AssertComplete();
+    }
+
+    [Theory]
+    [InlineData("same-page", (int)OpaqueStoreFailure.Duplicate)]
+    [InlineData("changed-descriptor", (int)OpaqueStoreFailure.Duplicate)]
+    [InlineData("incomplete-descriptor", (int)OpaqueStoreFailure.Duplicate)]
+    [InlineData("malformed-tail", (int)OpaqueStoreFailure.Incomplete)]
+    [InlineData("repeated-overlap", (int)OpaqueStoreFailure.Duplicate)]
+    [InlineData("replacement-count-skew", (int)OpaqueStoreFailure.Incomplete)]
+    public async Task CrossPageOverlapNeverAdmitsHardDuplicatesOrAnUnstableReplacement(
+        string scenario, int expected)
+    {
+        var (first, overlap) = OverlappingCensus();
+        var member = CensusDescriptor(100);
+        var pages = scenario switch
+        {
+            "same-page" => new[] { (1, first), (2, DescriptorCensus(101, [member, member])) },
+            "changed-descriptor" => new[] { (1, first), (2, DescriptorCensus(101, [CensusDescriptor(100, size: 41)])) },
+            "incomplete-descriptor" => new[] { (1, first), (2, Census(101, 100, 1, "opaque")) },
+            "malformed-tail" => new[] { (1, first), (2, DescriptorCensus(101,
+                [member, new { id = 0, name = "other" }])) },
+            "repeated-overlap" => new[] { (1, first), (2, overlap), (1, first), (2, overlap) },
+            "replacement-count-skew" => new[] { (1, first), (2, overlap),
+                (1, Census(0, 200, 1, "opaque")) },
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario)),
+        };
+        var transport = new CensusTransport(pages);
+        using var store = transport.CreateStore();
+
+        var result = await store.ListExactAsync(new(new("opaque"), 8), default);
+
+        Assert.Equal((OpaqueStoreFailure)expected, result.Failure);
+        Assert.False(result.CountSkew);
+        Assert.False(result.Complete);
+        Assert.Empty(result.Objects);
+        Assert.Equal(pages.Length, store.Rest.Budget.Requests);
+        transport.AssertComplete();
+    }
+
+    [Fact]
+    public async Task CrossPageOverlapCannotExpandTheOriginalCensusRequestAllowance()
+    {
+        var first = DescriptorCensus(1024, Enumerable.Range(1, 99)
+            .Select(id => (object)new { id, name = "other" }).Append(CensusDescriptor(100)));
+        var pages = Enumerable.Range(2, 9).Select(page =>
+            (page, Census(1024, (page - 1) * 100 + 1, 100, "other")));
+        var transport = new CensusTransport(pages.Prepend((1, first))
+            .Append((11, DescriptorCensus(1024, [CensusDescriptor(100)]))).ToArray());
+        using var store = transport.CreateStore();
+
+        var result = await store.ListExactAsync(new(new("opaque"), 8), default);
+
+        Assert.Equal(OpaqueStoreFailure.Incomplete, result.Failure);
+        Assert.False(result.Complete);
+        Assert.Empty(result.Objects);
+        Assert.Equal(11, store.Rest.Budget.Requests);
+        transport.AssertComplete();
+    }
+
+    private static (string First, string Overlap) OverlappingCensus()
+    {
+        var duplicate = CensusDescriptor(100);
+        return (
+            DescriptorCensus(101, Enumerable.Range(1, 99)
+                .Select(id => (object)new { id, name = "other" }).Append(duplicate)),
+            DescriptorCensus(101, [duplicate])
+        );
+    }
+
+    private static object CensusDescriptor(int id, int size = 40) => new
+    {
+        id,
+        name = ArtifactTransportFormat.PhysicalName("opaque", new string('a', 64)),
+        size_in_bytes = size,
+        digest = "sha256:" + new string('b', 64),
+        expired = false,
+        expires_at = "2026-12-10T08:30:00Z",
+        workflow_run = new { id = 7001 },
+    };
+
+    private static string DescriptorCensus(int total, IEnumerable<object> artifacts) =>
+        JsonSerializer.Serialize(new { total_count = total, artifacts });
+
     [Theory]
     [InlineData("permanent-count-skew", (int)OpaqueStoreFailure.Incomplete)]
     [InlineData("duplicate", (int)OpaqueStoreFailure.Duplicate)]

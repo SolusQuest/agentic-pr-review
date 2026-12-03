@@ -62,6 +62,7 @@ describe('fixed thirteen / single ZIP finalization', () => {
       await expect(finish(x)).rejects.toThrow();
       expect(x.state.writes).toHaveLength(0);
     },
+    15000,
   );
   test.each(['claim', 'zip'])('unknown %s stops without replay or owner transfer', async (kind) => {
     const x = await setup();

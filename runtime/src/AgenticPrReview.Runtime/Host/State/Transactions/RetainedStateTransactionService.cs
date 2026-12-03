@@ -613,6 +613,7 @@ internal sealed partial class RetainedStateTransactionService
                 RetainedStateOpaqueWriteAttempt>.Fail(persistedAnchor.Code) with
                 {
                     DiagnosticTerminal = persistedAnchor.DiagnosticTerminal,
+                    DiagnosticSubstage = persistedAnchor.DiagnosticSubstage,
                 };
         }
 
