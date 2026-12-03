@@ -12,6 +12,12 @@ export class PromotionPublicReadUnavailable extends Error {
   }
 }
 
+export class PromotionAuthenticatedReadUnavailable extends Error {
+  constructor() {
+    super('promotion_transport_unknown');
+  }
+}
+
 export function promotionWriteOutcome(error) {
   return writeFailures.get(error) ?? 'response_unknown';
 }
@@ -87,6 +93,7 @@ export function promotionHttp(token, role) {
       });
     } catch {
       if (role === 'public') throw new PromotionPublicReadUnavailable();
+      if (method === 'GET') throw new PromotionAuthenticatedReadUnavailable();
       throw new Error('promotion_transport_unknown');
     }
   }

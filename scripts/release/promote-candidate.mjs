@@ -29,6 +29,7 @@ import {
 } from './promote-candidate.format.mjs';
 import {
   promotionHttp,
+  PromotionAuthenticatedReadUnavailable,
   PromotionPublicReadUnavailable,
   promotionWriteOutcome,
   verifyPublicRuntime,
@@ -111,6 +112,8 @@ async function diagnose(progress, operation) {
         checkpoint: progress.checkpoint,
         outcome: progress.outcome,
         code: diagnosticCodes.has(code) ? code : 'unknown',
+        readCheck:
+          error instanceof PromotionAuthenticatedReadUnavailable ? progress.readCheck : null,
       });
     }
     throw error;
@@ -119,8 +122,14 @@ async function diagnose(progress, operation) {
 
 export function promotionDiagnostic(error) {
   const record = diagnostics.get(error);
-  const { checkpoint = 'unknown', outcome = 'not_attempted', code = 'unknown' } = record ?? {};
-  return `candidate_promotion_denied checkpoint=${checkpoint} outcome=${outcome} code=${code}\n`;
+  const {
+    checkpoint = 'unknown',
+    outcome = 'not_attempted',
+    code = 'unknown',
+    readCheck,
+  } = record ?? {};
+  const detail = readCheck ? ` read_check=${readCheck}` : '';
+  return `candidate_promotion_denied checkpoint=${checkpoint} outcome=${outcome} code=${code}${detail}\n`;
 }
 
 async function readNewIntent(read, uploadedId, until) {
@@ -317,11 +326,9 @@ async function verifyPublicRepository(read) {
   );
 }
 
-async function publicProof(input, r, evidence, publicHttp, output, env, until, progress, wait) {
-  // A short shared budget applies only to public visibility reads.
-  const visibilityEnd = Math.min(until, Date.now() + 60_000);
+function readObserver(until, retryUntil, retryLimit, retryDelay, wait) {
   let retries = 0;
-  const observe = async (read) => {
+  return async (read) => {
     for (;;) {
       fresh(until);
       try {
@@ -329,24 +336,34 @@ async function publicProof(input, r, evidence, publicHttp, output, env, until, p
         fresh(until);
         return result;
       } catch (error) {
-        const pause = Math.max(
-          1_000 * 2 ** retries,
-          error instanceof PromotionPublicReadUnavailable ? error.minimumDelayMs : 0,
-        );
-        if (
-          !(
-            error instanceof PromotionPublicReadUnavailable ||
-            error?.message === 'stage_release_missing'
-          ) ||
-          retries >= PUBLIC_READ_RETRIES ||
-          Date.now() + pause >= visibilityEnd
-        )
+        const pause = retryDelay(error, retries);
+        if (pause === null || retries >= retryLimit || Date.now() + pause >= retryUntil)
           throw error;
         retries += 1;
         await wait(pause);
+        fresh(until);
+        if (Date.now() >= retryUntil) throw error;
       }
     }
   };
+}
+
+function publicReadDelay(error, retries, allowMissingRelease) {
+  const backoff = 1_000 * 2 ** retries;
+  if (error instanceof PromotionPublicReadUnavailable)
+    return Math.max(backoff, error.minimumDelayMs);
+  return allowMissingRelease && error?.message === 'stage_release_missing' ? backoff : null;
+}
+
+async function publicProof(input, r, evidence, publicHttp, output, env, until, progress, wait) {
+  // A short shared budget applies only to public visibility reads.
+  const observe = readObserver(
+    until,
+    Math.min(until, Date.now() + 60_000),
+    PUBLIC_READ_RETRIES,
+    (error, retries) => publicReadDelay(error, retries, true),
+    wait,
+  );
   progress.checkpoint = 'public_release_readback';
   await verifyPublicRepository(() => observe(() => publicHttp.get(ROOT)));
   const state = await observe(() =>
@@ -471,23 +488,41 @@ async function performPromotion(input, env, adapters, progress) {
   progress.checkpoint = 'prior_intent';
   let fence = await readIntent();
   async function check(publicPayload, complete) {
-    fresh(until);
+    // The current owner can reread a check after a pre-response GET failure.
+    // A single shared allowance covers all authenticated checks at this checkpoint.
+    const observe = readObserver(
+      until,
+      until,
+      2,
+      (error, retries) =>
+        error instanceof PromotionAuthenticatedReadUnavailable ? 1_000 * 2 ** retries : null,
+      adapters.waitForAuthenticatedRead ?? delay,
+    );
+    progress.readCheck = 'protection';
     requireThat(
-      same(await readProtection(r, protectionHttp), protection),
+      same(await observe(() => readProtection(r, protectionHttp)), protection),
       'promotion_protection_drift',
     );
-    await refs(http, r, publicPayload, complete);
-    const state = await releaseState(
-      http,
-      evidence.descriptor,
-      evidence.state.id,
-      publicPayload ? 'public' : 'draft',
+    progress.readCheck = 'refs';
+    await observe(() => refs(http, r, publicPayload, complete));
+    progress.readCheck = 'release';
+    const state = await observe(() =>
+      releaseState(
+        http,
+        evidence.descriptor,
+        evidence.state.id,
+        publicPayload ? 'public' : 'draft',
+      ),
     );
+    progress.readCheck = 'assets';
     requireThat(
-      same(await verifyAssets(http, state, evidence.assets, new Map()), r.stagedRecord.assets),
+      same(
+        await observe(() => verifyAssets(http, state, evidence.assets, new Map())),
+        r.stagedRecord.assets,
+      ),
       'promotion_asset_record_drift',
     );
-    fresh(until);
+    progress.readCheck = null;
     return state;
   }
   if (fence) {
@@ -508,8 +543,15 @@ async function performPromotion(input, env, adapters, progress) {
       'promotion_claim_denied',
     );
     progress.checkpoint = 'public_capacity_preflight';
-    await verifyPublicRepository(() => publicHttp.get(ROOT));
-    const publishedReleases = await publicHttp.list(ROOT + '/releases');
+    const observePreflight = readObserver(
+      until,
+      Math.min(until, Date.now() + 180_000),
+      2,
+      (error, retries) => publicReadDelay(error, retries, false),
+      adapters.waitForPublicRead ?? delay,
+    );
+    await verifyPublicRepository(() => observePreflight(() => publicHttp.get(ROOT)));
+    const publishedReleases = await observePreflight(() => publicHttp.list(ROOT + '/releases'));
     // Reserve complete release-state reads, including the new release and the
     // cost of restarting an interrupted read. The asset census fits in one page.
     const releasePages = Math.floor((publishedReleases.length + 1) / 100) + 1;
