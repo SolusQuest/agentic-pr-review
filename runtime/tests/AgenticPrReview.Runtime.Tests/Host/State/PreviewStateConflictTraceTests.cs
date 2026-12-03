@@ -223,15 +223,22 @@ public sealed class PreviewStateConflictTraceTests
     }
 
     [Theory]
-    [InlineData("transient-skew", 1, true)]
-    [InlineData("two-transient-skews", 2, true)]
-    [InlineData("upload-reply-lost", 2, true)]
-    [InlineData("exact-readback-unavailable", 2, true)]
-    [InlineData("persistent-skew", 3, false)]
-    [InlineData("duplicate", 1, false)]
-    [InlineData("incomplete", 1, false)]
+    [InlineData("transient-skew", 1, true, true)]
+    [InlineData("two-transient-skews", 2, true, true)]
+    [InlineData("upload-reply-lost", 2, true, true)]
+    [InlineData("exact-readback-unavailable", 2, true, true)]
+    [InlineData("persistent-skew", 3, false, true)]
+    [InlineData("incomplete", 1, false, true)]
+    [InlineData("duplicate", 1, false, true)]
+    [InlineData("duplicate", 1, false, false)]
+    [InlineData("list-conflict", 1, false, true)]
+    [InlineData("metadata-conflict", 1, false, true)]
+    [InlineData("download-conflict", 1, false, true)]
+    [InlineData("download-conflict", 1, false, false)]
+    [InlineData("multiple-exact", 1, false, true)]
+    [InlineData("multiple-exact", 1, false, false)]
     public async Task RestoredPublicationIntentReconcilesOnlyTransientAnchorCensusSkew(
-        string scenario, int expectedFaults, bool shouldAuthorize)
+        string scenario, int expectedFaults, bool shouldAuthorize, bool traceEnabled)
     {
         var first = await RetainedStateTransactionEndToEndTests.CreateFixtureAsync(
             extraRetentionSeconds: 0, route: ActionHostAuthorizationRoute.WorkflowDispatch);
@@ -275,15 +282,33 @@ public sealed class PreviewStateConflictTraceTests
         var observations = 0;
         var faults = 0;
         store.ThrowAfterNextUpload = scenario == "upload-reply-lost";
+        store.CopyNextUploadedObject = scenario == "multiple-exact";
         store.AfterUpload = (request, call) =>
         {
             if (call != uploads + 1)
                 return;
-            anchor = store.Objects.Single(item => item.Reference.Name == request.Name &&
+            anchor = store.Objects.First(item => item.Reference.Name == request.Name &&
                 item.EncryptedObjectDigest == request.EncryptedObjectDigest);
             if (scenario == "exact-readback-unavailable")
                 store.ReadBackFailure = OpaqueStoreFailure.NotFound;
+            if (scenario == "metadata-conflict")
+            {
+                store.MetadataFailure = OpaqueStoreFailure.Conflict;
+                faults++;
+            }
+            if (scenario == "multiple-exact")
+                faults++;
         };
+        if (scenario == "download-conflict")
+        {
+            store.DownloadFault = request =>
+            {
+                if (anchor is null || request.Expected != anchor)
+                    return OpaqueStoreFailure.None;
+                faults++;
+                return OpaqueStoreFailure.Conflict;
+            };
+        }
         store.ListFault = request =>
         {
             if (anchor is null || request.Name != anchor.Reference.Name)
@@ -301,6 +326,7 @@ public sealed class PreviewStateConflictTraceTests
                 "persistent-skew" =>
                     OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete) with { CountSkew = true },
                 "duplicate" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Duplicate),
+                "list-conflict" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Conflict),
                 "incomplete" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete),
                 _ => null,
             };
@@ -309,7 +335,7 @@ public sealed class PreviewStateConflictTraceTests
             return refusal;
         };
 
-        var trace = new StateConflictTrace();
+        var trace = traceEnabled ? new StateConflictTrace() : null;
         var result = await PublicationRecoveryPersistence.PersistIntentAndAuthorizeAsync(
             context, evaluation, CancellationToken.None, trace);
         using var intent = result.Value;
@@ -324,10 +350,26 @@ public sealed class PreviewStateConflictTraceTests
                 "incomplete" => StateConflictReason.Incomplete,
                 _ => StateConflictReason.Conflict,
             };
-            Assert.Equal((StateConflictStage.IntentAnchorReadback, reason), trace.Read());
+            Assert.Equal(RetainedStateTransactionCodes.Conflict, result.Code);
+            if (trace is not null)
+            {
+                var substage = scenario switch
+                {
+                    "duplicate" => StateReconciliationStage.AnchorListDuplicate,
+                    "list-conflict" => StateReconciliationStage.AnchorListConflict,
+                    "metadata-conflict" => StateReconciliationStage.AnchorMetadataConflict,
+                    "download-conflict" => StateReconciliationStage.AnchorDownloadConflict,
+                    "multiple-exact" => StateReconciliationStage.AnchorMultipleExactMatches,
+                    _ => StateReconciliationStage.Unclassified,
+                };
+                Assert.Equal((StateConflictStage.IntentAnchorReadback, reason, substage), trace.ReadWithSubstage());
+            }
             Assert.Equal(uploads + 1, store.UploadCalls);
             Assert.Equal(deletes, store.DeleteCalls);
-            Assert.Equal(before, store.Objects.Remove(anchor!).ToArray());
+            var added = store.Objects.Except(before).ToArray();
+            Assert.Equal(scenario == "multiple-exact" ? 2 : 1, added.Length);
+            Assert.Contains(anchor!, added);
+            Assert.Equal(before, store.Objects.Except(added).ToArray());
         }
         Assert.Equal(shouldAuthorize, result.Succeeded);
         Assert.Equal(expectedFaults, faults);

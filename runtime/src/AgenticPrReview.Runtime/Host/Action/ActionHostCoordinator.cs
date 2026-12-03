@@ -1508,7 +1508,7 @@ internal sealed class ActionHostCoordinator
         StateReconciliationStage reconciliationStage = StateReconciliationStage.Unclassified)
     {
         if (status == ActionHostStatus.StateConflict)
-            conflictTrace?.RecordCode(stage, code);
+            conflictTrace?.RecordCode(stage, code, reconciliationStage);
         if (status == ActionHostStatus.OutcomeAmbiguous)
             conflictTrace?.RecordReconciliation(
                 code == RetainedStateTransactionCodes.Cancelled ? StateReconciliationStage.OwnedCancellation :

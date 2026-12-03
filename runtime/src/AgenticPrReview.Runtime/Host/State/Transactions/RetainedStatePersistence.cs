@@ -14,7 +14,8 @@ internal sealed record RetainedStatePersistenceResult(
     string? InventoryDigest,
     bool MayHaveCommitted,
     OpaqueStoreObjectMetadata? ReturnedMetadata,
-    StateReconciliationTerminal? DiagnosticTerminal = null)
+    StateReconciliationTerminal? DiagnosticTerminal = null,
+    StateReconciliationStage DiagnosticSubstage = StateReconciliationStage.Unclassified)
 {
     internal bool Succeeded =>
         StringComparer.Ordinal.Equals(
@@ -43,8 +44,9 @@ internal sealed record RetainedStatePersistenceResult(
         string code,
         bool mayHaveCommitted = false,
         OpaqueStoreObjectMetadata? returnedMetadata = null,
-        StateReconciliationTerminal? diagnosticTerminal = null) =>
-        new(code, null, null, null, null, mayHaveCommitted, returnedMetadata, diagnosticTerminal);
+        StateReconciliationTerminal? diagnosticTerminal = null,
+        StateReconciliationStage diagnosticSubstage = StateReconciliationStage.Unclassified) =>
+        new(code, null, null, null, null, mayHaveCommitted, returnedMetadata, diagnosticTerminal, diagnosticSubstage);
 }
 
 internal sealed class RetainedStatePersistence
@@ -339,7 +341,8 @@ internal sealed class RetainedStatePersistence
                     code,
                     mayHaveCommitted: true,
                     returnedMetadata: returned,
-                    diagnosticTerminal: terminal);
+                    diagnosticTerminal: terminal,
+                    diagnosticSubstage: read.DiagnosticSubstage);
             }
 
             try
@@ -382,7 +385,8 @@ internal sealed class RetainedStatePersistence
                         RetainedStateTransactionCodes.Conflict,
                         mayHaveCommitted: true,
                         returnedMetadata: returned,
-                        diagnosticTerminal: StateReconciliationTerminal.Conflict);
+                        diagnosticTerminal: StateReconciliationTerminal.Conflict,
+                        diagnosticSubstage: StateReconciliationStage.AnchorMultipleExactMatches);
                 }
 
                 if (all.Length == 0)

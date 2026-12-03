@@ -24,6 +24,32 @@ public sealed class ActionHostStateDiagnosticProjectionTests
         Assert.DoesNotContain("private-canary", Encoding.UTF8.GetString(diagnosedBytes), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData((int)StateConflictStage.PublicationResult, (int)StateReconciliationStage.PublicationResultPersist, "PublicationResultPersist")]
+    [InlineData((int)StateConflictStage.PublicationResult, (int)StateReconciliationStage.Unclassified, null)]
+    [InlineData((int)StateConflictStage.PublicationResult, (int)StateReconciliationStage.AcceptanceExactHead, null)]
+    [InlineData((int)StateConflictStage.PublicationResult, (int)StateReconciliationStage.AnchorListDuplicate, null)]
+    [InlineData((int)StateConflictStage.IntentAnchorReadback, (int)StateReconciliationStage.PublicationResultPersist, null)]
+    [InlineData((int)StateConflictStage.IntentAnchorReadback, (int)StateReconciliationStage.AnchorListDuplicate, "AnchorListDuplicate")]
+    [InlineData((int)StateConflictStage.IntentAnchorReadback, (int)StateReconciliationStage.AnchorDownloadConflict, "AnchorDownloadConflict")]
+    [InlineData((int)StateConflictStage.IntentAnchorReadback, (int)StateReconciliationStage.AnchorInventoryOverflow, "AnchorInventoryOverflow")]
+    public void StateConflictAppendsOnlyAnApprovedSubstage(int stage, int substage, string? label)
+    {
+        var trace = new StateConflictTrace();
+        trace.Record((StateConflictStage)stage, StateConflictReason.Conflict, (StateReconciliationStage)substage);
+        trace.Record(StateConflictStage.PublicationResult, StateConflictReason.Conflict,
+            StateReconciliationStage.PublicationResultCleanup);
+        var completion = CreateFailure(ActionHostStatus.StateConflict);
+        Assert.True(ActionHostJsonCodec.TryWriteCompletion(completion, out var plainBytes));
+        Assert.True(ActionHostJsonCodec.TryWriteCompletion(completion, out var diagnosedBytes, trace));
+        var plain = FinalProjectionAssertions.Read(plainBytes);
+        var diagnosed = FinalProjectionAssertions.Read(diagnosedBytes);
+        Assert.Equal(plain.Outputs, diagnosed.Outputs);
+        var stateLine = $"State diagnostic: stage={(StateConflictStage)stage};reason=Conflict\n";
+        Assert.Equal(plain.Summary + stateLine +
+            (label is null ? "" : $"State diagnostic substage: {label}\n"), diagnosed.Summary);
+    }
+
     [Fact]
     public void AmbiguousStateUsesOnlyTheMatchingReconciliationStage()
     {
