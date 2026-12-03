@@ -162,7 +162,16 @@ public sealed class GitHubArtifactRestConformanceTests
         await RestrictedStateStoreConformanceHarness.VerifyAsync(async action =>
         {
             await action(new(store,
-                async expected => { fixture.Flag("duplicate-list"); return await store.ListExactAsync(new(expected.Reference.Name, 8), CancellationToken.None); },
+                async expected =>
+                {
+                    var before = fixture.Requests.Count;
+                    fixture.Flag("duplicate-list");
+                    var result = await store.ListExactAsync(new(expected.Reference.Name, 8), CancellationToken.None);
+                    var request = ("api.github.com",
+                        $"/repos/{ActionHostAuthorizationScenario.RepositoryName}/actions/artifacts?per_page=100&page=1", "GET");
+                    Assert.Equal(new[] { request, request }, fixture.Requests.Skip(before));
+                    return result;
+                },
                 async expected => { fixture.Flag("missing-readback"); return await store.ReadBackExactAsync(new(expected), CancellationToken.None); },
                 async expected =>
                 {
@@ -172,7 +181,8 @@ public sealed class GitHubArtifactRestConformanceTests
                 },
                 () => fixture.Flag("may-commit-upload"),
                 async expected => { fixture.Flag("delete-unknown"); return await store.DeleteExactAsync(new(expected), CancellationToken.None); },
-                provisionalUploadReceipts: true));
+                provisionalUploadReceipts: true,
+                reconcilesOneShotDuplicateList: true));
         });
         Assert.True(fixture.Count("sdk") > 0);
         Assert.True(fixture.Count("rest") > 0);
