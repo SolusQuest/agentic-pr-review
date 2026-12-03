@@ -135,7 +135,8 @@ internal static class PublicationRecoveryPersistence
             persisted.Header != attempt.Header)
         {
             return IntentFailure(conflictTrace, StateConflictStage.IntentPersistence,
-                persistedResult.Succeeded ? RetainedStateTransactionCodes.Conflict : persistedResult.Code);
+                persistedResult.Succeeded ? RetainedStateTransactionCodes.Conflict : persistedResult.Code,
+                persistedResult.DiagnosticTerminal, persistedResult.DiagnosticSubstage);
         }
 
         if (persisted.Metadata.ExpiresAtUnixSeconds < requestedPlatformExpiry)

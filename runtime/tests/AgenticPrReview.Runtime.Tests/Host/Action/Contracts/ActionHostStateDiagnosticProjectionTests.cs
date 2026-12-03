@@ -37,6 +37,10 @@ public sealed class ActionHostStateDiagnosticProjectionTests
     [InlineData((int)StateConflictStage.IntentAnchorReadback, (int)StateReconciliationStage.AnchorListDuplicateRepeatedAfterRefresh, "AnchorListDuplicateRepeatedAfterRefresh")]
     [InlineData((int)StateConflictStage.IntentAnchorReadback, (int)StateReconciliationStage.AnchorDownloadConflict, "AnchorDownloadConflict")]
     [InlineData((int)StateConflictStage.IntentAnchorReadback, (int)StateReconciliationStage.AnchorInventoryOverflow, "AnchorInventoryOverflow")]
+    [InlineData((int)StateConflictStage.IntentPersistence, (int)StateReconciliationStage.IntentRecordPreDispatchConflict, "IntentRecordPreDispatchConflict")]
+    [InlineData((int)StateConflictStage.IntentPersistence, (int)StateReconciliationStage.IntentRecordListDuplicateRepeatedAfterRefresh, "IntentRecordListDuplicateRepeatedAfterRefresh")]
+    [InlineData((int)StateConflictStage.IntentPersistence, (int)StateReconciliationStage.AnchorListDuplicate, null)]
+    [InlineData((int)StateConflictStage.IntentAnchorReadback, (int)StateReconciliationStage.IntentRecordListDuplicateRepeatedAfterRefresh, null)]
     public void StateConflictAppendsOnlyAnApprovedSubstage(int stage, int substage, string? label)
     {
         var trace = new StateConflictTrace();

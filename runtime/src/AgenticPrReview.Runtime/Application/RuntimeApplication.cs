@@ -87,7 +87,7 @@ public sealed class RuntimeApplication
             else
             {
 #if APR_SOLUS_MANAGED
-                stateConflictTrace = new StateConflictTrace();
+                stateConflictTrace = new StateConflictTrace(observeCleanupAuthorizationReads: true);
                 var host = new ActionHostComposition(ActionHostCompositionDependencies.Production(
                     stateConflictTrace: stateConflictTrace));
                 completion = await new SolusManagedActionComposition(host).RunAsync(launch!, cancellationToken)

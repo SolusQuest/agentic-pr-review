@@ -134,6 +134,17 @@ internal enum StateReconciliationStage
     CleanupMarkerDownloadConflict,
     CleanupMarkerInventoryOverflow,
     CleanupMarkerMultipleExactMatches,
+    IntentRecordPreDispatchConflict,
+    IntentRecordUploadNotCommitted,
+    IntentRecordListDuplicate,
+    IntentRecordListDuplicateDescriptorMissing,
+    IntentRecordListDuplicateDescriptorChanged,
+    IntentRecordListDuplicateRepeatedAfterRefresh,
+    IntentRecordListConflict,
+    IntentRecordMetadataConflict,
+    IntentRecordDownloadConflict,
+    IntentRecordInventoryOverflow,
+    IntentRecordMultipleExactMatches,
 }
 
 internal enum StateReconciliationDetail
@@ -161,6 +172,12 @@ internal enum StateReconciliationDetail
     ExactHeadRateLimited,
     ExactHeadDeadline,
     ExactHeadTransport,
+    CleanupAuthorizationInventory,
+    CleanupAuthorizationList,
+    CleanupAuthorizationMetadata,
+    CleanupAuthorizationDownload,
+    CleanupAuthorizationAuthentication,
+    CleanupAuthorizationLineage,
 }
 
 // Invocation-scoped observer that retains only typed state outcomes.
@@ -171,6 +188,24 @@ internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
     private (StateReconciliationStage Stage, StateReconciliationDetail Detail, StateReconciliationTerminal? Terminal)? reconciliation;
     private StateReconciliationDetail detail;
     private StateReconciliationTerminal? terminal;
+
+    internal StateConflictTrace(bool observeCleanupAuthorizationReads = false) =>
+        ObserveCleanupAuthorizationReads = observeCleanupAuthorizationReads;
+
+    internal bool ObserveCleanupAuthorizationReads { get; }
+
+    internal void NoteCleanupAuthorizationLineageFailure(StateReconciliationDetail step, string code) =>
+        NoteReconciliation(step, code switch
+        {
+            LineageCodes.AuthenticationFailed => StateReconciliationTerminal.AuthenticationFailed,
+            LineageCodes.KeyUnavailable => StateReconciliationTerminal.KeyUnavailable,
+            LineageCodes.RetentionFailed => StateReconciliationTerminal.RetentionFailed,
+            LineageCodes.Conflict => StateReconciliationTerminal.Conflict,
+            LineageCodes.CleanupFailed => StateReconciliationTerminal.CleanupFailed,
+            LineageCodes.Invalid => StateReconciliationTerminal.Invalid,
+            LineageCodes.Unavailable => StateReconciliationTerminal.Unavailable,
+            _ => null,
+        });
 
     internal void BeginReconciliationStep()
     {
@@ -275,9 +310,29 @@ internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
         else if (terminal == StateReconciliationTerminal.Incomplete)
             Record(stage, StateConflictReason.Incomplete);
         else
-            RecordCode(stage, code, stage == StateConflictStage.IntentCleanupPersistence
-                ? CleanupMarkerSubstage(substage) : substage);
+            RecordCode(stage, code, stage switch
+            {
+                StateConflictStage.IntentCleanupPersistence => CleanupMarkerSubstage(substage),
+                StateConflictStage.IntentPersistence => IntentRecordSubstage(substage),
+                _ => substage,
+            });
     }
+
+    private static StateReconciliationStage IntentRecordSubstage(StateReconciliationStage substage) => substage switch
+    {
+        StateReconciliationStage.IntentRecordPreDispatchConflict => substage,
+        StateReconciliationStage.UploadNotCommitted => StateReconciliationStage.IntentRecordUploadNotCommitted,
+        StateReconciliationStage.AnchorListDuplicate => StateReconciliationStage.IntentRecordListDuplicate,
+        StateReconciliationStage.AnchorListDuplicateDescriptorMissing => StateReconciliationStage.IntentRecordListDuplicateDescriptorMissing,
+        StateReconciliationStage.AnchorListDuplicateDescriptorChanged => StateReconciliationStage.IntentRecordListDuplicateDescriptorChanged,
+        StateReconciliationStage.AnchorListDuplicateRepeatedAfterRefresh => StateReconciliationStage.IntentRecordListDuplicateRepeatedAfterRefresh,
+        StateReconciliationStage.AnchorListConflict => StateReconciliationStage.IntentRecordListConflict,
+        StateReconciliationStage.AnchorMetadataConflict => StateReconciliationStage.IntentRecordMetadataConflict,
+        StateReconciliationStage.AnchorDownloadConflict => StateReconciliationStage.IntentRecordDownloadConflict,
+        StateReconciliationStage.AnchorInventoryOverflow => StateReconciliationStage.IntentRecordInventoryOverflow,
+        StateReconciliationStage.AnchorMultipleExactMatches => StateReconciliationStage.IntentRecordMultipleExactMatches,
+        _ => StateReconciliationStage.Unclassified,
+    };
 
     private static StateReconciliationStage CleanupMarkerSubstage(StateReconciliationStage substage) => substage switch
     {

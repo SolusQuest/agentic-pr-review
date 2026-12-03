@@ -77,11 +77,14 @@ internal sealed class ScopedStateInventory
         AuthorizedLocatorAccess access,
         LineageBaseScope scope,
         string baseScopeDigest,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        StateConflictTrace? cleanupAuthorizationTrace = null)
     {
         if (!LineageBaseScopeCodec.TryEncode(scope, out var canonicalScope) ||
             !LineageValidation.IsSha256(baseScopeDigest))
         {
+            cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationInventory,
+                StateReconciliationTerminal.Invalid);
             return ScopedStateInventoryResult.Fail(LineageCodes.Invalid);
         }
 
@@ -105,6 +108,7 @@ internal sealed class ScopedStateInventory
                         out var name) ||
                     name is null)
                 {
+                    cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationInventory);
                     return ScopedStateInventoryResult.Fail(
                         LineageCodes.AccessDenied);
                 }
@@ -137,16 +141,18 @@ internal sealed class ScopedStateInventory
                         list.Objects.Length >
                             LineageFormat.MaximumPhysicalPerClass)))
                 {
-                    return ScopedStateInventoryResult.Fail(
-                        LineageCodes.Conflict,
-                        list.CountSkew
-                            ? StateReconciliationTerminal.CensusUnstable
-                            : StateReconciliationTerminal.Incomplete);
+                    var terminal = list.CountSkew
+                        ? StateReconciliationTerminal.CensusUnstable
+                        : StateReconciliationTerminal.Incomplete;
+                    cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationList, terminal);
+                    return ScopedStateInventoryResult.Fail(LineageCodes.Conflict, terminal);
                 }
 
                 if (!list.Succeeded ||
                     list.Objects.Any(reference => reference.Name != name))
                 {
+                    cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationList,
+                        CleanupAuthorizationTerminal(list.Failure));
                     return ScopedStateInventoryResult.Fail(
                         MapFailure(list.Failure),
                         DiagnosticTerminal(list.Failure),
@@ -185,6 +191,8 @@ internal sealed class ScopedStateInventory
                         metadata.Metadata is null ||
                         metadata.Metadata.Reference != reference)
                     {
+                        cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationMetadata,
+                            CleanupAuthorizationTerminal(metadata.Failure));
                         return ScopedStateInventoryResult.Fail(
                             MapFailure(metadata.Failure),
                             DiagnosticTerminal(metadata.Failure, exactCleanup),
@@ -194,12 +202,16 @@ internal sealed class ScopedStateInventory
                     if (metadata.Metadata.Size >
                         LineageFormat.MaximumEnvelopeBytesForClass(objectClass))
                     {
+                        cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationMetadata,
+                            StateReconciliationTerminal.Invalid);
                         return ScopedStateInventoryResult.Fail(LineageCodes.Unavailable);
                     }
 
                     references.Add((objectClass, metadata.Metadata));
                     if (references.Count > LineageFormat.MaximumScopedObjects)
                     {
+                        cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationInventory,
+                            StateReconciliationTerminal.Conflict);
                         return ScopedStateInventoryResult.Fail(
                             LineageCodes.Conflict,
                             diagnosticSubstage: StateReconciliationStage.AnchorInventoryOverflow);
@@ -233,6 +245,8 @@ internal sealed class ScopedStateInventory
                         continue;
                     }
 
+                    cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationDownload,
+                        CleanupAuthorizationTerminal(download.Failure));
                     return ScopedStateInventoryResult.Fail(
                         MapFailure(download.Failure),
                         DiagnosticTerminal(download.Failure, exactCleanup),
@@ -260,6 +274,8 @@ internal sealed class ScopedStateInventory
                         continue;
                     }
 
+                    cleanupAuthorizationTrace?.NoteCleanupAuthorizationLineageFailure(
+                        StateReconciliationDetail.CleanupAuthorizationAuthentication, code);
                     return ScopedStateInventoryResult.Fail(code);
                 }
 
@@ -269,6 +285,8 @@ internal sealed class ScopedStateInventory
                     header.ObjectClass != item.ObjectClass)
                 {
                     CryptographicOperations.ZeroMemory(payload);
+                    cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationAuthentication,
+                        StateReconciliationTerminal.AuthenticationFailed);
                     return ScopedStateInventoryResult.Fail(
                         LineageCodes.AuthenticationFailed);
                 }
@@ -278,6 +296,8 @@ internal sealed class ScopedStateInventory
                         claim is null || !SolusContextClaimRecordCodec.MatchesHeader(claim, header)))
                 {
                     CryptographicOperations.ZeroMemory(payload);
+                    cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationAuthentication,
+                        StateReconciliationTerminal.AuthenticationFailed);
                     return ScopedStateInventoryResult.Fail(LineageCodes.AuthenticationFailed);
                 }
 
@@ -307,6 +327,8 @@ internal sealed class ScopedStateInventory
         }
         catch (OperationCanceledException)
         {
+            cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationInventory,
+                StateReconciliationTerminal.Cancelled);
             return ScopedStateInventoryResult.Fail(
                 LineageCodes.Unavailable,
                 StateReconciliationTerminal.Cancelled);
@@ -348,6 +370,23 @@ internal sealed class ScopedStateInventory
     private static StateReconciliationStage ConflictSubstage(
         OpaqueStoreFailure failure, StateReconciliationStage stage) =>
         MapFailure(failure) == LineageCodes.Conflict ? stage : StateReconciliationStage.Unclassified;
+
+    // This classification only feeds the production summary. The existing
+    // DiagnosticTerminal below is also consumed by readback retry policy.
+    private static StateReconciliationTerminal? CleanupAuthorizationTerminal(OpaqueStoreFailure failure) =>
+        failure switch
+        {
+            OpaqueStoreFailure.None or OpaqueStoreFailure.Invalid => StateReconciliationTerminal.Invalid,
+            OpaqueStoreFailure.Cancelled => StateReconciliationTerminal.Cancelled,
+            OpaqueStoreFailure.NotFound => StateReconciliationTerminal.TargetAbsent,
+            OpaqueStoreFailure.Incomplete => StateReconciliationTerminal.Incomplete,
+            OpaqueStoreFailure.Duplicate or OpaqueStoreFailure.Conflict => StateReconciliationTerminal.Conflict,
+            OpaqueStoreFailure.Expired => StateReconciliationTerminal.RetentionFailed,
+            OpaqueStoreFailure.DigestMismatch => StateReconciliationTerminal.AuthenticationFailed,
+            OpaqueStoreFailure.Io or OpaqueStoreFailure.OutcomeUnknown => StateReconciliationTerminal.Unavailable,
+            OpaqueStoreFailure.Cleanup => StateReconciliationTerminal.CleanupFailed,
+            _ => null,
+        };
 
     private static StateReconciliationTerminal? DiagnosticTerminal(
         OpaqueStoreFailure failure, bool exactCleanup = false) => failure switch

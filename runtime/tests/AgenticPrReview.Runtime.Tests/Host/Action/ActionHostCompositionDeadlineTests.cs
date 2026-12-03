@@ -195,6 +195,150 @@ public sealed partial class ActionHostCompositionTests
     }
 
     [Theory]
+    [InlineData("list-io")]
+    [InlineData("metadata-missing")]
+    [InlineData("download-digest-mismatch")]
+    [InlineData("list-cancelled")]
+    [InlineData("inventory-cancelled")]
+    [InlineData("list-conflict")]
+    [InlineData("list-count-skew")]
+    public async Task PublicationResultCleanupAuthorizationReadPreservesSettledEffects(string fault)
+    {
+        async Task<(ActionHostStatus Status, int Uploads, int Deletes, int Retained, int Lists,
+            int MetadataReads, int Downloads, int ExactReadbacks)> RunAsync(StateConflictTrace? trace)
+        {
+            var scenario = ActionHostAuthorizationScenario.Valid(ActionHostAuthorizationRoute.WorkflowDispatch);
+            var launch = FullLaunch(scenario.Launch);
+            var github = new FullPathGitHubFactory(scenario.Transport.PullRequest);
+            var store = FullPathStore(launch);
+            var publisher = SuccessfulPublisher(79);
+            OpaqueStoreObjectMetadata? anchor = null;
+            OpaqueStoreObjectMetadata? result = null;
+            OpaqueStoreName? firstFamily = null;
+            var postStickyUploads = 0;
+            var resultUploadCall = 0;
+            var deletesAtResultUpload = 0;
+            var readbacksAtResultUpload = 0;
+            var retainedAtResultUpload = store.Objects;
+            var authorizationReads = 0;
+            var exactResultDownloads = 0;
+            var faults = 0;
+            store.AfterUpload = (request, call) =>
+            {
+                if (publisher.Transport.Bodies.Count == 0 || ++postStickyUploads > 2)
+                    return;
+                var uploaded = store.Objects.SingleOrDefault(metadata => metadata.Reference.Name == request.Name &&
+                    metadata.EncryptedObjectDigest == request.EncryptedObjectDigest);
+                if (postStickyUploads == 1)
+                {
+                    anchor = uploaded;
+                    return;
+                }
+                result = uploaded;
+                resultUploadCall = call;
+                deletesAtResultUpload = store.DeleteCalls;
+                readbacksAtResultUpload = store.ReadBackCalls;
+                retainedAtResultUpload = store.Objects;
+            };
+            store.ListFault = request =>
+            {
+                if (result is null)
+                    return null;
+                firstFamily ??= request.Name;
+                if (request.Name != firstFamily || exactResultDownloads != 1)
+                    return null;
+                authorizationReads++;
+                switch (fault)
+                {
+                    case "metadata-missing":
+                        faults++;
+                        store.MetadataFailure = OpaqueStoreFailure.NotFound;
+                        return null;
+                    case "download-digest-mismatch":
+                        return null;
+                    case "inventory-cancelled":
+                        faults++;
+                        throw new OperationCanceledException();
+                    default:
+                        faults++;
+                        return fault switch
+                        {
+                            "list-io" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Io),
+                            "list-cancelled" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Cancelled),
+                            "list-count-skew" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete) with { CountSkew = true },
+                            _ => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Conflict),
+                        };
+                }
+            };
+            store.DownloadFault = request =>
+            {
+                if (request.Expected != result)
+                    return OpaqueStoreFailure.None;
+                exactResultDownloads++;
+                if (fault != "download-digest-mismatch" || authorizationReads != 1)
+                    return OpaqueStoreFailure.None;
+                faults++;
+                return OpaqueStoreFailure.DigestMismatch;
+            };
+            var completion = await new CurrentHostTestComposition(new ActionHostCompositionDependencies(
+                scenario.EventReader, scenario.Factory, github, github, new FullPathStateDependencies(store, github),
+                publisher, new FullPathProviderFactory(), new FrozenLocatorTimeProvider(LocatorTestData.Now), StagingPath,
+                stateReconciliationDiagnosticSink: trace, stateConflictTrace: trace))
+                .RunAsync(launch, default);
+
+            Assert.Single(publisher.Transport.Bodies);
+            Assert.Equal(1, publisher.Transport.Creates);
+            Assert.Equal(0, publisher.Transport.Updates);
+            Assert.Equal(fault is "list-conflict" or "list-count-skew"
+                ? ActionHostStateDisposition.Conflict : ActionHostStateDisposition.NotCommitted,
+                completion.Summary.StateDisposition);
+            Assert.Equal(1, authorizationReads);
+            Assert.Equal(1, faults);
+            Assert.Equal(fault == "download-digest-mismatch" ? 2 : 1, exactResultDownloads);
+            Assert.Equal(2, postStickyUploads);
+            Assert.Equal(resultUploadCall, store.UploadCalls);
+            Assert.Equal(deletesAtResultUpload, store.DeleteCalls);
+            Assert.True(store.ReadBackCalls > readbacksAtResultUpload);
+            Assert.NotNull(anchor);
+            Assert.NotNull(result);
+            Assert.NotEqual(anchor.Reference, result.Reference);
+            Assert.Contains(anchor, store.Objects);
+            Assert.Contains(result, store.Objects);
+            Assert.Equal(retainedAtResultUpload.AsEnumerable(), store.Objects.AsEnumerable());
+            return (completion.Status, store.UploadCalls, store.DeleteCalls, store.Objects.Length,
+                store.ListCalls, store.MetadataCalls, store.DownloadCalls, store.ReadBackCalls);
+        }
+
+        var trace = new StateConflictTrace(observeCleanupAuthorizationReads: true);
+        var previousTrace = new StateConflictTrace();
+        var observed = await RunAsync(trace);
+        Assert.Equal(await RunAsync(previousTrace), observed);
+        Assert.Equal(await RunAsync(null), observed);
+        if (fault is "list-conflict" or "list-count-skew")
+        {
+            Assert.Equal(ActionHostStatus.StateConflict, observed.Status);
+            Assert.Equal((StateConflictStage.PublicationResult, StateConflictReason.Conflict,
+                StateReconciliationStage.PublicationResultCleanup), trace.ReadWithSubstage());
+            Assert.Equal(StateReconciliationStage.Unclassified, trace.ReadReconciliation().Stage);
+            return;
+        }
+
+        Assert.Equal(ActionHostStatus.OutcomeAmbiguous, observed.Status);
+        Assert.Equal((StateReconciliationStage.PublicationResultCleanup, StateReconciliationDetail.NoDetail,
+            (StateReconciliationTerminal?)null), previousTrace.ReadReconciliation());
+        var (detail, terminal) = fault switch
+        {
+            "metadata-missing" => (StateReconciliationDetail.CleanupAuthorizationMetadata, StateReconciliationTerminal.TargetAbsent),
+            "download-digest-mismatch" => (StateReconciliationDetail.CleanupAuthorizationDownload, StateReconciliationTerminal.AuthenticationFailed),
+            "list-cancelled" => (StateReconciliationDetail.CleanupAuthorizationList, StateReconciliationTerminal.Cancelled),
+            "inventory-cancelled" => (StateReconciliationDetail.CleanupAuthorizationInventory, StateReconciliationTerminal.Cancelled),
+            _ => (StateReconciliationDetail.CleanupAuthorizationList, StateReconciliationTerminal.Unavailable),
+        };
+        Assert.Equal((StateReconciliationStage.PublicationResultCleanup, detail, (StateReconciliationTerminal?)terminal),
+            trace.ReadReconciliation());
+    }
+
+    [Theory]
     [InlineData(241, true)]
     [InlineData(479, true)]
     [InlineData(480, false)]
