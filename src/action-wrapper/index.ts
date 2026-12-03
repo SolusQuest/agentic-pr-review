@@ -1,5 +1,8 @@
 import { fileURLToPath } from 'node:url';
 
+import { preparationCode } from './composite-preparation.js';
+import { takeReleaseReadToken } from './launcher/release-read.js';
+
 import { acquireActionCandidate } from './launcher/action-candidate.js';
 import type { VerifiedManagedTree } from './launcher/payload-staging.js';
 import { RuntimePrerequisiteTerminationUnconfirmedError } from './launcher/runtime-prerequisite.js';
@@ -216,9 +219,12 @@ export async function runProductionActionWrapper(
 ): Promise<number> {
   const termination = createTerminationSignal();
   let retainedResources: Promise<void> | undefined;
+  const toolkit = createActionsToolkit();
+  const releaseReadEnvironment = { APR_RELEASE_READ_TOKEN: process.env.APR_RELEASE_READ_TOKEN };
+  delete process.env.APR_RELEASE_READ_TOKEN;
   try {
     return await runManagedActionWrapperWithSeams({
-      toolkit: createActionsToolkit(),
+      toolkit,
       platform: process.platform,
       signal: termination.signal,
       runtimeFacts: readProductionRuntimeFacts,
@@ -230,19 +236,34 @@ export async function runProductionActionWrapper(
       createArtifactExecutor: createProductionArtifactExecutor,
       fatalExit: (code) => process.exit(code),
       acquirePayload: async () => {
-        sdkEnvironment(process.env);
-        return acquireActionCandidate(
-          {
-            actionRoot: fileURLToPath(actionRootUrl),
-            build: wrapperBuildDiscriminator,
-            runId: required(process.env.GITHUB_RUN_ID),
-            runAttempt: required(process.env.GITHUB_RUN_ATTEMPT),
-            runnerTemp: required(process.env.RUNNER_TEMP),
-            workspace: required(process.env.GITHUB_WORKSPACE),
-            signal: AbortSignal.any([termination.signal, AbortSignal.timeout(60_000)]),
-          },
-          required(process.env.APR_PREPARED_CANDIDATE),
-        );
+        let stage = 'sdk_environment';
+        try {
+          sdkEnvironment(process.env);
+          stage = 'candidate_admission';
+          return await acquireActionCandidate(
+            {
+              actionRoot: fileURLToPath(actionRootUrl),
+              build: wrapperBuildDiscriminator,
+              runId: required(process.env.GITHUB_RUN_ID),
+              runAttempt: required(process.env.GITHUB_RUN_ATTEMPT),
+              runnerTemp: required(process.env.RUNNER_TEMP),
+              workspace: required(process.env.GITHUB_WORKSPACE),
+              releaseReadToken: takeReleaseReadToken(releaseReadEnvironment),
+              signal: AbortSignal.any([termination.signal, AbortSignal.timeout(60_000)]),
+            },
+            required(process.env.APR_PREPARED_CANDIDATE),
+          );
+        } catch (error) {
+          try {
+            toolkit.error(
+              'APR_LAUNCH_DIAGNOSTIC ' +
+                JSON.stringify({ version: 1, stage, code: preparationCode(error) }),
+            );
+          } catch {
+            // Presentation does not own candidate cleanup.
+          }
+          throw error;
+        }
       },
     });
   } finally {

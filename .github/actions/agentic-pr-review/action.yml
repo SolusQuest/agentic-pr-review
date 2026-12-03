@@ -70,6 +70,8 @@ runs:
   steps:
     - id: prepare
       uses: $/.github/actions/agentic-pr-review/internal/prepare
+      env:
+        APR_RELEASE_READ_TOKEN: ${{ github.token }}
     - id: launch
       uses: $/.github/actions/agentic-pr-review/internal
       with:
@@ -82,3 +84,4 @@ runs:
         state-mode: ${{ inputs.state-mode }}
       env:
         APR_PREPARED_CANDIDATE: ${{ steps.prepare.outputs.candidate }}
+        APR_RELEASE_READ_TOKEN: ${{ github.token }}

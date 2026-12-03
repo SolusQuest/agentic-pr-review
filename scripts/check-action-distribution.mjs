@@ -243,14 +243,21 @@ async function inspectProductMetadata(repoRoot, actionMetadataRelativePath, comp
     ? {
         using: 'composite',
         steps: [
-          { id: 'prepare', uses: '$/.github/actions/agentic-pr-review/internal/prepare' },
+          {
+            id: 'prepare',
+            uses: '$/.github/actions/agentic-pr-review/internal/prepare',
+            env: { APR_RELEASE_READ_TOKEN: '${{ github.token }}' },
+          },
           {
             id: 'launch',
             uses: '$/.github/actions/agentic-pr-review/internal',
             with: Object.fromEntries(
               Object.keys(exactInputs).map((name) => [name, '${{ inputs.' + name + ' }}']),
             ),
-            env: { APR_PREPARED_CANDIDATE: '${{ steps.prepare.outputs.candidate }}' },
+            env: {
+              APR_PREPARED_CANDIDATE: '${{ steps.prepare.outputs.candidate }}',
+              APR_RELEASE_READ_TOKEN: '${{ github.token }}',
+            },
           },
         ],
       }

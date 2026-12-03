@@ -30,6 +30,7 @@ interface CandidateContext {
   readonly runnerTemp: string;
   readonly workspace: string;
   readonly signal: AbortSignal;
+  readonly releaseReadToken?: string;
 }
 const identityKeys = ['tempRoot', 'parentDev', 'parentIno', 'rootDev', 'rootIno'];
 const candidateKeys = [
@@ -72,6 +73,7 @@ async function installed(context: CandidateContext) {
     mapBytes,
     actionRepository: process.env.GITHUB_ACTION_REPOSITORY,
     actionRef: process.env.GITHUB_ACTION_REF,
+    releaseReadToken: context.releaseReadToken,
     signal: AbortSignal.any([context.signal, AbortSignal.timeout(60_000)]),
   });
   return { map, mapBytes, actionSourceSha };
@@ -138,6 +140,7 @@ export async function prepareActionCandidate(
       workspace: context.workspace,
       signal: context.signal,
       retainArchive: true,
+      releaseReadToken: context.releaseReadToken,
     });
     runtime = await acquireRuntimePrerequisite({
       runnerTemp: owner.tempRoot,

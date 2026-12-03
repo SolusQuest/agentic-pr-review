@@ -17,6 +17,7 @@ import {
 } from './payload-map.js';
 import { stageManagedPayload, type VerifiedManagedPayload } from './payload-staging.js';
 import { verifyPreparedPayload, type VerifiedPreparedPayload } from './prepared-payload.js';
+import { readReleaseResponse } from './release-read.js';
 import { parseStrictJson } from './strict-json.js';
 import { fail, lowerHex } from './validation.js';
 
@@ -146,9 +147,12 @@ async function download(
   map: PayloadMap | ManagedPayloadMap,
   transport: RepositoryTestPayloadTransport,
   signal: AbortSignal,
+  releaseReadToken?: string,
 ): Promise<Buffer> {
   const prefix = `${API_ORIGIN}/repos/${map.repository}/releases`;
-  const release = record(await metadata(`${prefix}/tags/${map.tag}`, transport, signal));
+  const release = record(
+    await metadata(`${prefix}/tags/${map.tag}`, transport, signal, releaseReadToken),
+  );
   if (!positiveId(release.id) || release.tag_name !== map.tag || release.draft !== false) {
     fail('wrapper_release_payload_invalid');
   }
@@ -156,6 +160,7 @@ async function download(
     `${prefix}/${release.id}/assets?per_page=100`,
     transport,
     signal,
+    releaseReadToken,
   );
   // A full page cannot prove uniqueness; do not silently truncate or fall back to first match.
   if (!Array.isArray(assets) || assets.length >= 100) fail('wrapper_release_payload_invalid');
@@ -208,8 +213,9 @@ async function metadata(
   url: string,
   transport: RepositoryTestPayloadTransport,
   signal: AbortSignal,
+  releaseReadToken?: string,
 ): Promise<unknown> {
-  const response = await get(new URL(url), true, transport, signal);
+  const response = await get(new URL(url), true, transport, signal, releaseReadToken);
   try {
     if (response.statusCode !== 200 || response.headers.link !== undefined) {
       fail('wrapper_release_payload_invalid');
@@ -228,26 +234,23 @@ function get(
   api: boolean,
   transport: RepositoryTestPayloadTransport,
   signal: AbortSignal,
+  releaseReadToken?: string,
 ): Promise<IncomingMessage> {
-  signal.throwIfAborted();
-  return new Promise((resolveResponse, reject) => {
-    const outgoing = transport(
-      url,
-      {
-        method: 'GET',
-        agent: false,
-        signal,
-        headers: {
-          'User-Agent': PAYLOAD_USER_AGENT,
-          Accept: api ? 'application/vnd.github+json' : 'application/octet-stream',
-          ...(api ? { 'X-GitHub-Api-Version': '2022-11-28' } : {}),
-        },
+  return readReleaseResponse(
+    url,
+    {
+      method: 'GET',
+      agent: false,
+      signal,
+      headers: {
+        'User-Agent': PAYLOAD_USER_AGENT,
+        Accept: api ? 'application/vnd.github+json' : 'application/octet-stream',
+        ...(api ? { 'X-GitHub-Api-Version': '2022-11-28' } : {}),
       },
-      resolveResponse,
-    );
-    outgoing.once('error', reject);
-    outgoing.end();
-  });
+    },
+    transport,
+    api ? releaseReadToken : undefined,
+  );
 }
 
 async function readBody(
@@ -294,6 +297,7 @@ function positiveId(value: unknown): value is number {
 
 export interface ManagedReleasePayloadRequest extends ReleasePayloadRequest {
   readonly retainArchive?: boolean;
+  readonly releaseReadToken?: string;
   /** Trusted runner workspace context, solely to exclude it from the staging namespace. */
   readonly workspace: string;
 }
@@ -340,7 +344,7 @@ async function resolveManaged(
       fail('wrapper_release_payload_invalid');
     const archive =
       localArchivePath === undefined
-        ? await download(map, transport, signal)
+        ? await download(map, transport, signal, request.releaseReadToken)
         : await readBoundedFile(localArchivePath, map.payload.archiveSize);
     signal.throwIfAborted();
     if (request.retainArchive)

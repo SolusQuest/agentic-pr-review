@@ -2,6 +2,7 @@ import { cleanupActionCandidate } from './launcher/action-candidate.js';
 
 /** Secret-free post: no toolkit HTTP client, product inputs or SDK capability. */
 export async function runCompositePreparationCleanup(): Promise<number> {
+  delete process.env.APR_RELEASE_READ_TOKEN;
   try {
     const candidate = process.env['STATE_apr-candidate'];
     if (candidate) {

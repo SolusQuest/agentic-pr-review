@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import type { IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import path from 'node:path';
 
@@ -11,6 +10,7 @@ import {
   PAYLOAD_REPOSITORY,
 } from './payload-map.js';
 import type { RepositoryTestPayloadTransport } from './release-payload.js';
+import { readReleaseResponse } from './release-read.js';
 import { parseStrictJson } from './strict-json.js';
 import { fail, lowerHex } from './validation.js';
 
@@ -47,6 +47,7 @@ export interface InstalledActionSourceRequest {
   readonly actionRepository: string | undefined;
   readonly actionRef: string | undefined;
   readonly signal: AbortSignal;
+  readonly releaseReadToken?: string;
 }
 
 /** Historical native source fixture only. Runner context supplies the ref. Tag use requires the R7 immutable-tag publication invariant. */
@@ -151,7 +152,14 @@ async function resolveManaged(
   }
   try {
     const get = (route: string, maximum?: number) =>
-      metadata(route, 'application/vnd.github+json', transport, signal, maximum);
+      metadata(
+        route,
+        'application/vnd.github+json',
+        transport,
+        signal,
+        maximum,
+        request.releaseReadToken,
+      );
     const source = lowerHex(actionRef, 40)
       ? actionRef
       : asRecord(await get(`/commits/${version}`))?.sha;
@@ -212,27 +220,22 @@ async function metadata(
   transport: RepositoryTestPayloadTransport,
   signal: AbortSignal,
   maximum = METADATA_LIMIT,
+  releaseReadToken?: string,
 ): Promise<unknown> {
-  signal.throwIfAborted();
-  const response: IncomingMessage = await new Promise<IncomingMessage>(
-    (resolveResponse, reject) => {
-      const outgoing = transport(
-        new URL(`https://api.github.com/repos/${PAYLOAD_REPOSITORY}${route}`),
-        {
-          method: 'GET',
-          agent: false,
-          signal,
-          headers: {
-            'User-Agent': 'agentic-pr-review-action-source',
-            Accept: accept,
-            'X-GitHub-Api-Version': '2022-11-28',
-          },
-        },
-        resolveResponse,
-      );
-      outgoing.once('error', reject);
-      outgoing.end();
+  const response = await readReleaseResponse(
+    new URL(`https://api.github.com/repos/${PAYLOAD_REPOSITORY}${route}`),
+    {
+      method: 'GET',
+      agent: false,
+      signal,
+      headers: {
+        'User-Agent': 'agentic-pr-review-action-source',
+        Accept: accept,
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
     },
+    transport,
+    releaseReadToken,
   ).catch(() => fail('wrapper_action_source_metadata_transport_failed'));
   try {
     const status = response.statusCode;

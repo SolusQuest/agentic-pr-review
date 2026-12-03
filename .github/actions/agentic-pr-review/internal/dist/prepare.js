@@ -19846,6 +19846,41 @@ function parseManagedPayloadMap(bytes) {
   }
 }
 
+// src/action-wrapper/launcher/release-read.ts
+function takeReleaseReadToken(environment) {
+  const token = environment.APR_RELEASE_READ_TOKEN;
+  delete environment.APR_RELEASE_READ_TOKEN;
+  if (!token) return void 0;
+  if (!/^[!-~]{1,2048}$/u.test(token)) fail("wrapper_release_read_token_invalid");
+  return token;
+}
+async function readReleaseResponse(url, options, transport, token) {
+  const prefix = `/repos/${PAYLOAD_REPOSITORY}/`;
+  const route = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length) : "";
+  const fixedQuery = route.startsWith("git/trees/") ? "?recursive=1" : route.endsWith("/assets") ? "?per_page=100" : "";
+  const admitToken = token && options.method === "GET" && url.origin === "https://api.github.com" && !url.username && !url.password && !url.hash && url.search === fixedQuery && /^(?:commits\/v[0-9]+\.[0-9]+\.[0-9]+-internal\.[1-9][0-9]*|git\/(?:commits|trees)\/[a-f0-9]{40}|releases\/(?:tags\/payload-v[0-9]+\.[0-9]+\.[0-9]+-internal\.[1-9][0-9]*|[1-9][0-9]*\/assets))$/u.test(
+    route
+  );
+  function send(credential) {
+    options.signal?.throwIfAborted();
+    return new Promise((resolve, reject) => {
+      const outgoing = transport(
+        url,
+        credential ? { ...options, headers: { ...options.headers, Authorization: `Bearer ${credential}` } } : options,
+        resolve
+      );
+      outgoing.once("error", reject);
+      outgoing.end();
+    });
+  }
+  const response = await send(admitToken ? token : void 0);
+  if (admitToken && (response.statusCode === 401 || response.statusCode === 404 || response.statusCode === 403 && response.headers["x-ratelimit-remaining"] !== "0" && response.headers["retry-after"] === void 0)) {
+    response.destroy();
+    return send();
+  }
+  return response;
+}
+
 // src/action-wrapper/launcher/action-source.ts
 var ACTION_PATH = ".github/actions/agentic-pr-review";
 var METADATA_LIMIT = 256 * 1024;
@@ -19876,7 +19911,14 @@ async function resolveManaged(request, transport) {
     fail("wrapper_action_source_context_invalid");
   }
   try {
-    const get2 = (route, maximum) => metadata(route, "application/vnd.github+json", transport, signal, maximum);
+    const get2 = (route, maximum) => metadata(
+      route,
+      "application/vnd.github+json",
+      transport,
+      signal,
+      maximum,
+      request.releaseReadToken
+    );
     const source = lowerHex(actionRef, 40) ? actionRef : asRecord(await get2(`/commits/${version}`))?.sha;
     if (!lowerHex(source, 40)) fail("wrapper_action_source_commit_invalid");
     const commit = asRecord(await get2(`/git/commits/${source}`));
@@ -19919,27 +19961,21 @@ async function installedBytes(root, relative, maximum, mapBytes) {
 function gitBlobSha(bytes) {
   return createHash2("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
-async function metadata(route, accept, transport, signal, maximum = METADATA_LIMIT) {
-  signal.throwIfAborted();
-  const response = await new Promise(
-    (resolveResponse, reject) => {
-      const outgoing = transport(
-        new URL(`https://api.github.com/repos/${PAYLOAD_REPOSITORY}${route}`),
-        {
-          method: "GET",
-          agent: false,
-          signal,
-          headers: {
-            "User-Agent": "agentic-pr-review-action-source",
-            Accept: accept,
-            "X-GitHub-Api-Version": "2022-11-28"
-          }
-        },
-        resolveResponse
-      );
-      outgoing.once("error", reject);
-      outgoing.end();
-    }
+async function metadata(route, accept, transport, signal, maximum = METADATA_LIMIT, releaseReadToken) {
+  const response = await readReleaseResponse(
+    new URL(`https://api.github.com/repos/${PAYLOAD_REPOSITORY}${route}`),
+    {
+      method: "GET",
+      agent: false,
+      signal,
+      headers: {
+        "User-Agent": "agentic-pr-review-action-source",
+        Accept: accept,
+        "X-GitHub-Api-Version": "2022-11-28"
+      }
+    },
+    transport,
+    releaseReadToken
   ).catch(() => fail("wrapper_action_source_metadata_transport_failed"));
   try {
     const status = response.statusCode;
@@ -20384,16 +20420,19 @@ var ACQUISITION_TIMEOUT_MS = 6e4;
 var MAXIMUM_REDIRECTS = 3;
 var PAYLOAD_USER_AGENT = "agentic-pr-review-payload-resolver";
 var publicTransport = (url, options, onResponse) => httpsRequest2(url, options, onResponse);
-async function download(map, transport, signal) {
+async function download(map, transport, signal, releaseReadToken) {
   const prefix = `${API_ORIGIN}/repos/${map.repository}/releases`;
-  const release = record(await metadata2(`${prefix}/tags/${map.tag}`, transport, signal));
+  const release = record(
+    await metadata2(`${prefix}/tags/${map.tag}`, transport, signal, releaseReadToken)
+  );
   if (!positiveId(release.id) || release.tag_name !== map.tag || release.draft !== false) {
     fail("wrapper_release_payload_invalid");
   }
   const assets = await metadata2(
     `${prefix}/${release.id}/assets?per_page=100`,
     transport,
-    signal
+    signal,
+    releaseReadToken
   );
   if (!Array.isArray(assets) || assets.length >= 100) fail("wrapper_release_payload_invalid");
   const entries = assets.map(record);
@@ -20427,8 +20466,8 @@ async function download(map, transport, signal) {
   }
   return fail("wrapper_release_payload_invalid");
 }
-async function metadata2(url, transport, signal) {
-  const response = await get(new URL(url), true, transport, signal);
+async function metadata2(url, transport, signal, releaseReadToken) {
+  const response = await get(new URL(url), true, transport, signal, releaseReadToken);
   try {
     if (response.statusCode !== 200 || response.headers.link !== void 0) {
       fail("wrapper_release_payload_invalid");
@@ -20441,26 +20480,22 @@ async function metadata2(url, transport, signal) {
     response.destroy();
   }
 }
-function get(url, api, transport, signal) {
-  signal.throwIfAborted();
-  return new Promise((resolveResponse, reject) => {
-    const outgoing = transport(
-      url,
-      {
-        method: "GET",
-        agent: false,
-        signal,
-        headers: {
-          "User-Agent": PAYLOAD_USER_AGENT,
-          Accept: api ? "application/vnd.github+json" : "application/octet-stream",
-          ...api ? { "X-GitHub-Api-Version": "2022-11-28" } : {}
-        }
-      },
-      resolveResponse
-    );
-    outgoing.once("error", reject);
-    outgoing.end();
-  });
+function get(url, api, transport, signal, releaseReadToken) {
+  return readReleaseResponse(
+    url,
+    {
+      method: "GET",
+      agent: false,
+      signal,
+      headers: {
+        "User-Agent": PAYLOAD_USER_AGENT,
+        Accept: api ? "application/vnd.github+json" : "application/octet-stream",
+        ...api ? { "X-GitHub-Api-Version": "2022-11-28" } : {}
+      }
+    },
+    transport,
+    api ? releaseReadToken : void 0
+  );
 }
 async function readBody(response, maximum, exact) {
   const declared = response.headers["content-length"];
@@ -20510,7 +20545,7 @@ async function resolveManaged2(request, transport, localArchivePath, timeoutMs) 
     const trustedWorkspace = await realpath2(workspace);
     if (parent === trustedWorkspace || parent.startsWith(`${trustedWorkspace}${path4.sep}`))
       fail("wrapper_release_payload_invalid");
-    const archive = localArchivePath === void 0 ? await download(map, transport, signal) : await readBoundedFile(localArchivePath, map.payload.archiveSize);
+    const archive = localArchivePath === void 0 ? await download(map, transport, signal, request.releaseReadToken) : await readBoundedFile(localArchivePath, map.payload.archiveSize);
     signal.throwIfAborted();
     if (request.retainArchive)
       await writeFile2(path4.join(parent, "payload.tar.gz"), archive, { flag: "wx", mode: 256 });
@@ -20902,6 +20937,7 @@ async function installed(context) {
     mapBytes,
     actionRepository: process.env.GITHUB_ACTION_REPOSITORY,
     actionRef: process.env.GITHUB_ACTION_REF,
+    releaseReadToken: context.releaseReadToken,
     signal: AbortSignal.any([context.signal, AbortSignal.timeout(6e4)])
   });
   return { map, mapBytes, actionSourceSha };
@@ -20946,7 +20982,8 @@ async function prepareActionCandidate(context, saveOwnership) {
       stagingParent: parent,
       workspace: context.workspace,
       signal: context.signal,
-      retainArchive: true
+      retainArchive: true,
+      releaseReadToken: context.releaseReadToken
     });
     runtime = await acquireRuntimePrerequisite({
       runnerTemp: owner.tempRoot,
@@ -21000,6 +21037,9 @@ async function prepareActionCandidate(context, saveOwnership) {
 // src/action-wrapper/composite-preparation.ts
 var preparationCodes = /* @__PURE__ */ new Set([
   "wrapper_candidate_invalid",
+  "wrapper_candidate_claimed",
+  "wrapper_runtime_facts_invalid",
+  "sdk_environment_invalid",
   "wrapper_platform_unsupported",
   "wrapper_payload_invalid",
   "wrapper_payload_map_invalid",
@@ -21017,6 +21057,7 @@ var preparationCodes = /* @__PURE__ */ new Set([
   "wrapper_action_source_metadata_transport_failed",
   "wrapper_payload_cancelled",
   "wrapper_release_payload_invalid",
+  "wrapper_release_read_token_invalid",
   "wrapper_managed_tree_invalid",
   "wrapper_managed_scratch_creation_failed",
   "wrapper_managed_scratch_cleanup_failed",
@@ -21048,6 +21089,7 @@ async function runCompositePreparation(actionRoot, build) {
   let retained;
   let stage = "environment";
   try {
+    const releaseReadToken = takeReleaseReadToken(process.env);
     const context = {
       actionRoot: fileURLToPath(actionRoot),
       build,
@@ -21055,7 +21097,8 @@ async function runCompositePreparation(actionRoot, build) {
       runAttempt: required(process.env.GITHUB_RUN_ATTEMPT),
       runnerTemp: required(process.env.RUNNER_TEMP),
       workspace: required(process.env.GITHUB_WORKSPACE),
-      signal: cancellation.signal
+      signal: cancellation.signal,
+      ...releaseReadToken ? { releaseReadToken } : {}
     };
     stage = "candidate_preparation";
     const candidate = await prepareActionCandidate(
@@ -21092,4 +21135,4 @@ void runCompositePreparation(new URL("../../", import.meta.url), "r7-d0").then((
 }, () => {
   process.exitCode = 1;
 });
-// Action source inventory sha256: 1b224062ce97e7a0919cf27ed8422f51c3406c2e9f1789e10601429b14113dee
+// Action source inventory sha256: e828be5fbc52fca4f6729c82e38008e041b03680c03e23dae6c560e22ba6cead

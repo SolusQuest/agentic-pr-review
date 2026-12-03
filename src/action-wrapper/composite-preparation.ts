@@ -1,10 +1,14 @@
 import * as core from '@actions/core';
 import { fileURLToPath } from 'node:url';
 import { prepareActionCandidate } from './launcher/action-candidate.js';
+import { takeReleaseReadToken } from './launcher/release-read.js';
 import { RuntimePrerequisiteTerminationUnconfirmedError } from './launcher/runtime-prerequisite.js';
 
 const preparationCodes = new Set([
   'wrapper_candidate_invalid',
+  'wrapper_candidate_claimed',
+  'wrapper_runtime_facts_invalid',
+  'sdk_environment_invalid',
   'wrapper_platform_unsupported',
   'wrapper_payload_invalid',
   'wrapper_payload_map_invalid',
@@ -22,13 +26,14 @@ const preparationCodes = new Set([
   'wrapper_action_source_metadata_transport_failed',
   'wrapper_payload_cancelled',
   'wrapper_release_payload_invalid',
+  'wrapper_release_read_token_invalid',
   'wrapper_managed_tree_invalid',
   'wrapper_managed_scratch_creation_failed',
   'wrapper_managed_scratch_cleanup_failed',
   'wrapper_managed_runtime_prerequisite',
 ]);
 
-function preparationCode(error: unknown): string {
+export function preparationCode(error: unknown): string {
   // Never format an exception, path, cause or user-defined getter. Even known
   // error classes may carry private transport/filesystem details.
   try {
@@ -60,6 +65,7 @@ export async function runCompositePreparation(actionRoot: URL, build: string): P
   let retained: Promise<void> | undefined;
   let stage: 'environment' | 'candidate_preparation' | 'candidate_output' = 'environment';
   try {
+    const releaseReadToken = takeReleaseReadToken(process.env);
     const context = {
       actionRoot: fileURLToPath(actionRoot),
       build,
@@ -68,6 +74,7 @@ export async function runCompositePreparation(actionRoot: URL, build: string): P
       runnerTemp: required(process.env.RUNNER_TEMP),
       workspace: required(process.env.GITHUB_WORKSPACE),
       signal: cancellation.signal,
+      ...(releaseReadToken ? { releaseReadToken } : {}),
     };
     stage = 'candidate_preparation';
     const candidate = await prepareActionCandidate(context, (ownership) =>
