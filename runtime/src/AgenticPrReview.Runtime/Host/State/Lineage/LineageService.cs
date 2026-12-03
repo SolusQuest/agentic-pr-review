@@ -47,7 +47,8 @@ internal sealed class LineageService
     internal async Task<LineageReadOnlyObservationResult> ObserveReadOnlyAsync(
         LocatorContext context,
         LineageResolveRequest? request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        StateConflictTrace? cleanupAuthorizationTrace = null)
     {
         if (context is null ||
             request is null ||
@@ -86,6 +87,8 @@ internal sealed class LineageService
                 request.Access,
                 out var currentKeyId))
         {
+            cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationInventory,
+                StateReconciliationTerminal.RetentionFailed);
             return LineageReadOnlyObservationResult.Fail(
                 LineageCodes.RetentionFailed);
         }
@@ -98,7 +101,8 @@ internal sealed class LineageService
                     request.Access,
                     request.BaseScope,
                     baseScopeDigest,
-                    cancellationToken)
+                    cancellationToken,
+                    cleanupAuthorizationTrace)
                 .ConfigureAwait(false);
             if (!read.Succeeded)
             {
@@ -120,6 +124,8 @@ internal sealed class LineageService
                         item.Header,
                         head))
                 {
+                    cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationAuthentication,
+                        StateReconciliationTerminal.AuthenticationFailed);
                     return LineageReadOnlyObservationResult.Fail(
                         LineageCodes.AuthenticationFailed);
                 }
@@ -133,6 +139,8 @@ internal sealed class LineageService
             if (snapshot.UnderRetained.Any(item =>
                 item.Header.ObjectClass == StateObjectClass.LineageHead))
             {
+                cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationLineage,
+                    StateReconciliationTerminal.RetentionFailed);
                 return LineageReadOnlyObservationResult.Fail(
                     LineageCodes.RetentionFailed);
             }
@@ -150,6 +158,8 @@ internal sealed class LineageService
                 requiredPlatformExpiry);
             if (!selection.Succeeded)
             {
+                cleanupAuthorizationTrace?.NoteCleanupAuthorizationLineageFailure(
+                    StateReconciliationDetail.CleanupAuthorizationLineage, selection.Code);
                 return LineageReadOnlyObservationResult.Fail(selection.Code);
             }
 
@@ -171,6 +181,8 @@ internal sealed class LineageService
         }
         catch (OperationCanceledException)
         {
+            cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationInventory,
+                StateReconciliationTerminal.Cancelled);
             return LineageReadOnlyObservationResult.Fail(
                 LineageCodes.Unavailable);
         }
@@ -180,6 +192,7 @@ internal sealed class LineageService
                 OverflowException or
                 CryptographicException)
         {
+            cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationInventory);
             return LineageReadOnlyObservationResult.Fail(
                 LineageCodes.Unavailable);
         }

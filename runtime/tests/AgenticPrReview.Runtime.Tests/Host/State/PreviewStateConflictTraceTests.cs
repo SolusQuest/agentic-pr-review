@@ -352,6 +352,219 @@ public sealed class PreviewStateConflictTraceTests
     }
 
     [Theory]
+    [InlineData("count-skew", 1)]
+    [InlineData("count-skew", 2)]
+    [InlineData("count-skew", 3)]
+    [InlineData("compatible-duplicate", 1)]
+    [InlineData("compatible-duplicate", 2)]
+    [InlineData("compatible-duplicate", 3)]
+    [InlineData("descriptor-missing", 1)]
+    [InlineData("descriptor-changed", 1)]
+    [InlineData("unclassified-duplicate", 1)]
+    [InlineData("incomplete", 1)]
+    [InlineData("upload-conflict", 0)]
+    public async Task PublicationIntentAndResultRecordsReobserveTypedCensusWithoutReplayingWrites(
+        string fault, int expectedFaults)
+    {
+        var recoverable = fault is "count-skew" or "compatible-duplicate";
+        var shouldPersist = recoverable && expectedFaults < 3;
+        IEnumerable<TimeSpan> expectedDelays = recoverable
+            ? new[] { TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10) }.Take(Math.Min(expectedFaults, 2))
+            : [];
+        var (failureReason, terminal, storageSubstage, intentSubstage) = fault switch
+        {
+            "count-skew" => (StateConflictReason.CensusIncomplete, (StateReconciliationTerminal?)StateReconciliationTerminal.CensusUnstable,
+                StateReconciliationStage.Unclassified, StateReconciliationStage.Unclassified),
+            "incomplete" => (StateConflictReason.Incomplete, StateReconciliationTerminal.Incomplete,
+                StateReconciliationStage.Unclassified, StateReconciliationStage.Unclassified),
+            "compatible-duplicate" => (StateConflictReason.Conflict, StateReconciliationTerminal.Conflict,
+                StateReconciliationStage.AnchorListDuplicateRepeatedAfterRefresh, StateReconciliationStage.IntentRecordListDuplicateRepeatedAfterRefresh),
+            "descriptor-missing" => (StateConflictReason.Conflict, StateReconciliationTerminal.Conflict,
+                StateReconciliationStage.AnchorListDuplicateDescriptorMissing, StateReconciliationStage.IntentRecordListDuplicateDescriptorMissing),
+            "descriptor-changed" => (StateConflictReason.Conflict, StateReconciliationTerminal.Conflict,
+                StateReconciliationStage.AnchorListDuplicateDescriptorChanged, StateReconciliationStage.IntentRecordListDuplicateDescriptorChanged),
+            "upload-conflict" => (StateConflictReason.Conflict, StateReconciliationTerminal.NotCommitted,
+                StateReconciliationStage.UploadNotCommitted, StateReconciliationStage.IntentRecordUploadNotCommitted),
+            _ => (StateConflictReason.Conflict, StateReconciliationTerminal.Conflict,
+                StateReconciliationStage.AnchorListDuplicate, StateReconciliationStage.IntentRecordListDuplicate),
+        };
+
+        await RunAsync(faultResult: false);
+        await RunAsync(faultResult: true);
+
+        async Task RunAsync(bool faultResult)
+        {
+            var fixture = await RetainedStateTransactionEndToEndTests.CreateFixtureAsync();
+            using var support = fixture.Support;
+            using var context = fixture.Context;
+            var candidate = await PersistSyntheticCandidateAsync(fixture);
+            using var prepared = candidate.Prepared;
+            var publisher = new FakePublisherTransportFactory();
+            publisher.Transport.Enqueue();
+            var sticky = new StickyCommentPublisher(publisher, fixture.Time);
+            var recovery = new PublicationRecoveryService(sticky);
+            using var evaluation = await recovery.ClassifyBeforeProviderAsync(fixture.Launch.Inputs.GitHubToken!,
+                fixture.Invocation, fixture.PublicationScope, context, CancellationToken.None);
+            Assert.Equal(PublicationRecoveryAction.ResumeBeforeIntent, evaluation.Decision.Action);
+
+            var store = fixture.Store;
+            var trace = new StateConflictTrace();
+            var observedWrites = new List<OpaqueStoreObjectMetadata>();
+            OpaqueStoreObjectMetadata? semanticRecord = null;
+            var faults = 0;
+
+            var before = store.Objects;
+            var uploads = store.UploadCalls;
+            var deletes = store.DeleteCalls;
+            var delays = fixture.Time.ScheduledDelays.Count;
+            void ArmFault()
+            {
+                before = store.Objects;
+                uploads = store.UploadCalls;
+                deletes = store.DeleteCalls;
+                delays = fixture.Time.ScheduledDelays.Count;
+                if (fault == "upload-conflict")
+                {
+                    store.FailUploadOnUploadCall = uploads + 2;
+                    store.ScheduledUploadFailure = OpaqueStoreFailure.Conflict;
+                    store.ScheduledUploadMutationState = OpaqueStoreMutationState.NotCommitted;
+                }
+                store.AfterUpload = (request, call) =>
+                {
+                    var written = store.Objects.SingleOrDefault(item => item.Reference.Name == request.Name &&
+                        item.EncryptedObjectDigest == request.EncryptedObjectDigest);
+                    if (written is not null)
+                        observedWrites.Add(written);
+                    if (call == uploads + 2)
+                        semanticRecord = written;
+                };
+                store.ListFault = request =>
+                {
+                    if (semanticRecord is null || request.Name != semanticRecord.Reference.Name || faults >= expectedFaults)
+                        return null;
+                    faults++;
+                    return fault switch
+                    {
+                        "count-skew" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete) with { CountSkew = true },
+                        "compatible-duplicate" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Duplicate) with
+                        {
+                            DuplicateReason = OpaqueStoreListDuplicateReason.RepeatedAfterRefresh,
+                        },
+                        "descriptor-missing" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Duplicate) with
+                        {
+                            DuplicateReason = OpaqueStoreListDuplicateReason.DescriptorMissing,
+                        },
+                        "descriptor-changed" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Duplicate) with
+                        {
+                            DuplicateReason = OpaqueStoreListDuplicateReason.DescriptorChanged,
+                        },
+                        "unclassified-duplicate" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Duplicate),
+                        _ => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete),
+                    };
+                };
+            }
+
+            if (!faultResult)
+                ArmFault();
+            var initial = await PublicationRecoveryPersistence.PersistIntentAndAuthorizeAsync(
+                context, evaluation, CancellationToken.None, trace);
+            using var intent = initial.Value;
+            if (!faultResult)
+            {
+                Assert.Equal(shouldPersist, initial.Succeeded);
+                if (shouldPersist)
+                {
+                    Assert.NotNull(intent);
+                    Assert.Null(intent.StickyWriteAuthorization.PreviousTarget);
+                    Assert.Equal(intent.Intent.RecordIdentity, intent.Observation.Intent!.RecordIdentity);
+                }
+                else
+                {
+                    Assert.Null(intent);
+                    Assert.Equal(RetainedStateTransactionCodes.Conflict, initial.Code);
+                    Assert.Equal((StateConflictStage.IntentPersistence, failureReason, intentSubstage),
+                        trace.ReadWithSubstage());
+                }
+            }
+            else
+            {
+                Assert.True(initial.Succeeded, initial.Code);
+                Assert.NotNull(intent);
+                Assert.True(PublicationRecoveryService.TryRestoreRendered(intent.Observation.StoredPublication, out var rendered));
+                Assert.True(AuthorizedStickyPublicationRequest.TryCreateRecovery(fixture.Invocation, fixture.PublicationScope,
+                    rendered!, intent.Observation, intent.StickyWriteAuthorization, out var authorized));
+                var comment = StickyPublicationTestData.Comment(99, rendered!.Comment);
+                publisher.Transport.Enqueue();
+                publisher.Transport.Enqueue(comment);
+                publisher.Transport.Mutation = BoundedGitHubHttpResult<BoundedGitHubIssueComment>.Success(comment);
+                publisher.Transport.Read = BoundedGitHubHttpResult<BoundedGitHubIssueComment>.Success(comment);
+                var publication = await sticky.PublishAsync(fixture.Launch.Inputs.GitHubToken!, authorized!, CancellationToken.None);
+                Assert.Equal(BoundedGitHubPublisherOutcome.WrittenAndReadBack, publication.Outcome);
+                Assert.NotNull(publication.Receipt);
+
+                var owned = await RestrictedStateService.RenewRetainedStateOwnershipAsync(
+                    context, candidate, prior: null, intent.Observation.Records, CancellationToken.None);
+                using var ownership = Assert.IsType<RetainedStateOwnership>(owned.Value);
+                Assert.True(PublicationRecoveryPersistence.TryCreateStickyReadbackWrite(candidate, intent.Intent.RecordIdentity,
+                    publication.Receipt, fixture.Time.UnixSeconds, prepared.Header.LogicalExpiresAtUnixSeconds,
+                    out var expectedResult, out var request));
+                ArmFault();
+                var attemptResult = await RestrictedStateService.PrepareRetainedOpaqueWriteAsync(
+                    context, ownership, request!, CancellationToken.None);
+                using var attempt = Assert.IsType<RetainedStateOpaqueWriteAttempt>(attemptResult.Value);
+                Assert.Equal(StateObjectClass.PublicationIntent, attempt.ObjectClass);
+                var result = await RestrictedStateService.PersistPreparedRetainedOpaqueWriteAsync(
+                    context, attempt, CancellationToken.None);
+                using var persisted = result.Value;
+                Assert.Equal(shouldPersist, result.Succeeded);
+                if (shouldPersist)
+                {
+                    Assert.NotNull(persisted);
+                    Assert.Equal(semanticRecord, persisted.Metadata);
+                    var cleanup = await PublicationRecoveryPersistence.CleanupCompletedWriteAnchorAsync(
+                        context, attempt, CancellationToken.None);
+                    Assert.True(cleanup.Completed, cleanup.Code);
+                    publisher.Transport.Enqueue(comment);
+                    publisher.Transport.Enqueue(comment);
+                    using var settled = await recovery.ClassifyBeforeProviderAsync(fixture.Launch.Inputs.GitHubToken!,
+                        fixture.Invocation, fixture.PublicationScope, context, CancellationToken.None);
+                    Assert.Equal(PublicationRecoveryAction.CompleteAcceptance, settled.Decision.Action);
+                    Assert.Equal(expectedResult, settled.Observation!.StickyReadback);
+                }
+                else
+                {
+                    Assert.Null(persisted);
+                    Assert.Equal(RetainedStateTransactionCodes.Conflict, result.Code);
+                    Assert.Equal(terminal, result.DiagnosticTerminal);
+                    Assert.Equal(storageSubstage, result.DiagnosticSubstage);
+                }
+            }
+
+            Assert.Equal(expectedFaults, faults);
+            Assert.Equal(expectedDelays, fixture.Time.ScheduledDelays.Skip(delays));
+            Assert.Equal(uploads + (shouldPersist ? 3 : 2), store.UploadCalls);
+            Assert.Equal(deletes + (shouldPersist ? 2 : 0), store.DeleteCalls);
+            Assert.Equal(faultResult ? 1 : 0, publisher.Transport.Creates);
+            Assert.Equal(0, publisher.Transport.Updates);
+            Assert.Equal(shouldPersist ? 3 : fault == "upload-conflict" ? 1 : 2, observedWrites.Count);
+            if (shouldPersist)
+                Assert.Equal(semanticRecord, Assert.Single(store.Objects.Except(before)));
+            else
+            {
+                Assert.True(observedWrites.ToHashSet().SetEquals(store.Objects.Except(before)));
+                using var pending = await recovery.ClassifyBeforeProviderAsync(fixture.Launch.Inputs.GitHubToken!,
+                    fixture.Invocation, fixture.PublicationScope, context, CancellationToken.None);
+                Assert.Equal(fault == "upload-conflict"
+                    ? PublicationRecoveryAction.Conflict : PublicationRecoveryAction.ResumeAnchoredWrite,
+                    pending.Decision.Action);
+                Assert.False(pending.Decision.AllowsProvider);
+                Assert.Equal(uploads + 2, store.UploadCalls);
+                Assert.Equal(deletes, store.DeleteCalls);
+            }
+        }
+    }
+
+    [Theory]
     [InlineData("transient-skew", 1, true, true)]
     [InlineData("two-transient-skews", 2, true, true)]
     [InlineData("upload-reply-lost", 2, true, true)]

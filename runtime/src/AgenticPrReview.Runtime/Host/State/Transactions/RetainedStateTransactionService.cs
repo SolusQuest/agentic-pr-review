@@ -670,6 +670,7 @@ internal sealed partial class RetainedStateTransactionService
                     : cancellationToken)
             .ConfigureAwait(false);
         var candidate = attempt.Candidate;
+        var publicationIntent = attempt.ObjectClass == StateObjectClass.PublicationIntent;
         if (lease is null ||
             !attempt.IsIssuedBy(authority) ||
             !candidate.IsIssuedBy(authority) ||
@@ -737,11 +738,14 @@ internal sealed partial class RetainedStateTransactionService
                         item.Metadata.Reference.Name ==
                             snapshot.Names[attempt.ObjectClass]))))
             {
-                return RetainedStateTransactionResult<
-                    RetainedStateOpaqueRecord>.Fail(
-                        observedResult.Succeeded
-                            ? RetainedStateTransactionCodes.Conflict
-                            : observedResult.Code);
+                var code = observedResult.Succeeded
+                    ? RetainedStateTransactionCodes.Conflict
+                    : observedResult.Code;
+                var failure = RetainedStateTransactionResult<RetainedStateOpaqueRecord>.Fail(code);
+                return publicationIntent && !attempt.HasEnteredDispatch &&
+                    code == RetainedStateTransactionCodes.Conflict
+                    ? failure with { DiagnosticSubstage = StateReconciliationStage.IntentRecordPreDispatchConflict }
+                    : failure;
             }
         }
 
@@ -759,7 +763,8 @@ internal sealed partial class RetainedStateTransactionService
                     attempt.Header.ProducingRunIdentity,
                     attempt.Header.ProducingRunAttempt,
                     attempt.Header.RequiredPlatformExpiresAtUnixSeconds,
-                    cancellationToken)
+                    cancellationToken,
+                    reconcileTransientCensus: publicationIntent)
                 .ConfigureAwait(false)
             : await persistence.ReconcileExistingAsync(
                     locator,
@@ -794,8 +799,13 @@ internal sealed partial class RetainedStateTransactionService
             persisted.InventoryDigest is null)
         {
             CryptographicOperations.ZeroMemory(persisted.Payload ?? []);
-            return RetainedStateTransactionResult<
-                RetainedStateOpaqueRecord>.Fail(persisted.Code);
+            var failure = RetainedStateTransactionResult<RetainedStateOpaqueRecord>.Fail(persisted.Code);
+            return publicationIntent
+                ? failure with {
+                    DiagnosticTerminal = persisted.DiagnosticTerminal,
+                    DiagnosticSubstage = persisted.DiagnosticSubstage,
+                }
+                : failure;
         }
 
         return RetainedStateTransactionResult<
@@ -4137,7 +4147,8 @@ internal sealed partial class RetainedStateTransactionService
                 lease,
                 trustedNow,
                 trustedNow,
-                cancellationToken)
+                cancellationToken,
+                cleanupAuthorizationRead: true)
             .ConfigureAwait(false);
         using var observed = observedResult.Value;
         if (!observedResult.Succeeded ||

@@ -100,7 +100,7 @@ describe('S5 history and current R7 assertion ownership', () => {
     [
       'runtime/src/AgenticPrReview.Runtime/Host/Action/Serialization/ActionHostFinalProjection.cs',
       'c12f45bfad66416fa3653f18b8942321abe0d4d1e38cdb401d0b6f35f74d0069',
-      '625dc13382d6ef030c903161486c605e2524b14f2a28c3055fdf0226179c6071',
+      '9b31e116ae6d359c3d9a6f328b5f7b2b92818bdf99d21e173e3f30a75d313503',
     ],
     [
       'runtime/src/AgenticPrReview.Runtime/Host/Action/Serialization/ActionHostJsonContext.cs',

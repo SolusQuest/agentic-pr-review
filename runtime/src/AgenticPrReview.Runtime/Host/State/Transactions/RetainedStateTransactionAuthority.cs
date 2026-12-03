@@ -449,7 +449,8 @@ internal sealed partial class RetainedStateTransactionAuthority : IDisposable
         long requiredLogicalExpiresAtUnixSeconds,
         long trustedNowUnixSeconds,
         CancellationToken cancellationToken,
-        OpaqueStoreObjectMetadata? currentCleanup = null)
+        OpaqueStoreObjectMetadata? currentCleanup = null,
+        bool cleanupAuthorizationRead = false)
     {
         if (!Allows(lease) ||
             !LineageValidation.IsTime(requiredLogicalExpiresAtUnixSeconds) ||
@@ -478,12 +479,16 @@ internal sealed partial class RetainedStateTransactionAuthority : IDisposable
         var request = ResolveRequest(
             access,
             requiredLogicalExpiresAtUnixSeconds);
+        var cleanupAuthorizationTrace = cleanupAuthorizationRead &&
+            diagnosticSink is StateConflictTrace { ObserveCleanupAuthorizationReads: true } trace
+            ? trace
+            : null;
         var observed = await new LineageService(
                 store,
                 new FrozenTimeProvider(trustedNowUnixSeconds, timeProvider),
                 diagnosticSink,
                 currentCleanup)
-            .ObserveReadOnlyAsync(context, request, cancellationToken)
+            .ObserveReadOnlyAsync(context, request, cancellationToken, cleanupAuthorizationTrace)
             .ConfigureAwait(false);
         if (!observed.Succeeded || observed.Context is null)
         {

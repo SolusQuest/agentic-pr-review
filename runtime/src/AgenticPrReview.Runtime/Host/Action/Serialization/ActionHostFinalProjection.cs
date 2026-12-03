@@ -76,6 +76,17 @@ internal static partial class ActionHostJsonCodec
                     StateReconciliationStage.AnchorDownloadConflict or
                     StateReconciliationStage.AnchorInventoryOverflow or
                     StateReconciliationStage.AnchorMultipleExactMatches) or
+                (StateConflictStage.IntentPersistence, StateReconciliationStage.IntentRecordPreDispatchConflict or
+                    StateReconciliationStage.IntentRecordUploadNotCommitted or
+                    StateReconciliationStage.IntentRecordListDuplicate or
+                    StateReconciliationStage.IntentRecordListDuplicateDescriptorMissing or
+                    StateReconciliationStage.IntentRecordListDuplicateDescriptorChanged or
+                    StateReconciliationStage.IntentRecordListDuplicateRepeatedAfterRefresh or
+                    StateReconciliationStage.IntentRecordListConflict or
+                    StateReconciliationStage.IntentRecordMetadataConflict or
+                    StateReconciliationStage.IntentRecordDownloadConflict or
+                    StateReconciliationStage.IntentRecordInventoryOverflow or
+                    StateReconciliationStage.IntentRecordMultipleExactMatches) or
                 (StateConflictStage.IntentCleanupPersistence, StateReconciliationStage.CleanupMarkerUploadNotCommitted or
                     StateReconciliationStage.CleanupMarkerListDuplicate or
                     StateReconciliationStage.CleanupMarkerListDuplicateDescriptorMissing or
