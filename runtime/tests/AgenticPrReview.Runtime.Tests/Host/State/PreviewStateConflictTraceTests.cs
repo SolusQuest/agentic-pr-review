@@ -231,6 +231,8 @@ public sealed class PreviewStateConflictTraceTests
     [InlineData("incomplete", 1, false, true)]
     [InlineData("duplicate", 1, false, true)]
     [InlineData("duplicate", 1, false, false)]
+    [InlineData("duplicate-descriptor-changed", 1, false, true)]
+    [InlineData("duplicate-descriptor-changed", 1, false, false)]
     [InlineData("list-conflict", 1, false, true)]
     [InlineData("metadata-conflict", 1, false, true)]
     [InlineData("download-conflict", 1, false, true)]
@@ -326,6 +328,10 @@ public sealed class PreviewStateConflictTraceTests
                 "persistent-skew" =>
                     OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete) with { CountSkew = true },
                 "duplicate" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Duplicate),
+                "duplicate-descriptor-changed" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Duplicate) with
+                {
+                    DuplicateReason = OpaqueStoreListDuplicateReason.DescriptorChanged,
+                },
                 "list-conflict" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Conflict),
                 "incomplete" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete),
                 _ => null,
@@ -356,6 +362,7 @@ public sealed class PreviewStateConflictTraceTests
                 var substage = scenario switch
                 {
                     "duplicate" => StateReconciliationStage.AnchorListDuplicate,
+                    "duplicate-descriptor-changed" => StateReconciliationStage.AnchorListDuplicateDescriptorChanged,
                     "list-conflict" => StateReconciliationStage.AnchorListConflict,
                     "metadata-conflict" => StateReconciliationStage.AnchorMetadataConflict,
                     "download-conflict" => StateReconciliationStage.AnchorDownloadConflict,

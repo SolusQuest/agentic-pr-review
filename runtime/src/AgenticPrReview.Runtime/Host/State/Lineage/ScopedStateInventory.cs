@@ -152,7 +152,13 @@ internal sealed class ScopedStateInventory
                         DiagnosticTerminal(list.Failure),
                         list.Failure switch
                         {
-                            OpaqueStoreFailure.Duplicate => StateReconciliationStage.AnchorListDuplicate,
+                            OpaqueStoreFailure.Duplicate => list.DuplicateReason switch
+                            {
+                                OpaqueStoreListDuplicateReason.DescriptorMissing => StateReconciliationStage.AnchorListDuplicateDescriptorMissing,
+                                OpaqueStoreListDuplicateReason.DescriptorChanged => StateReconciliationStage.AnchorListDuplicateDescriptorChanged,
+                                OpaqueStoreListDuplicateReason.RepeatedAfterRefresh => StateReconciliationStage.AnchorListDuplicateRepeatedAfterRefresh,
+                                _ => StateReconciliationStage.AnchorListDuplicate,
+                            },
                             OpaqueStoreFailure.Conflict => StateReconciliationStage.AnchorListConflict,
                             _ => StateReconciliationStage.Unclassified,
                         });

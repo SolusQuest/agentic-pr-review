@@ -162,7 +162,16 @@ public sealed class GitHubArtifactRestConformanceTests
         await RestrictedStateStoreConformanceHarness.VerifyAsync(async action =>
         {
             await action(new(store,
-                async expected => { fixture.Flag("duplicate-list"); return await store.ListExactAsync(new(expected.Reference.Name, 8), CancellationToken.None); },
+                async expected =>
+                {
+                    var before = fixture.Requests.Count;
+                    fixture.Flag("duplicate-list");
+                    var result = await store.ListExactAsync(new(expected.Reference.Name, 8), CancellationToken.None);
+                    var request = ("api.github.com",
+                        $"/repos/{ActionHostAuthorizationScenario.RepositoryName}/actions/artifacts?per_page=100&page=1", "GET");
+                    Assert.Equal(new[] { request, request }, fixture.Requests.Skip(before));
+                    return result;
+                },
                 async expected => { fixture.Flag("missing-readback"); return await store.ReadBackExactAsync(new(expected), CancellationToken.None); },
                 async expected =>
                 {
@@ -172,7 +181,8 @@ public sealed class GitHubArtifactRestConformanceTests
                 },
                 () => fixture.Flag("may-commit-upload"),
                 async expected => { fixture.Flag("delete-unknown"); return await store.DeleteExactAsync(new(expected), CancellationToken.None); },
-                provisionalUploadReceipts: true));
+                provisionalUploadReceipts: true,
+                reconcilesOneShotDuplicateList: true));
         });
         Assert.True(fixture.Count("sdk") > 0);
         Assert.True(fixture.Count("rest") > 0);
@@ -434,12 +444,14 @@ public sealed class GitHubArtifactRestConformanceTests
     }
 
     [Theory]
-    [InlineData("same-page", (int)OpaqueStoreFailure.Duplicate)]
     [InlineData("changed-descriptor", (int)OpaqueStoreFailure.Duplicate)]
     [InlineData("incomplete-descriptor", (int)OpaqueStoreFailure.Duplicate)]
     [InlineData("malformed-tail", (int)OpaqueStoreFailure.Incomplete)]
     [InlineData("repeated-overlap", (int)OpaqueStoreFailure.Duplicate)]
+    [InlineData("changed-across-scans", (int)OpaqueStoreFailure.Duplicate)]
+    [InlineData("count-skew-then-overlap", (int)OpaqueStoreFailure.Duplicate)]
     [InlineData("replacement-count-skew", (int)OpaqueStoreFailure.Incomplete)]
+    [InlineData("mixed-replacement", (int)OpaqueStoreFailure.Incomplete)]
     public async Task CrossPageOverlapNeverAdmitsHardDuplicatesOrAnUnstableReplacement(
         string scenario, int expected)
     {
@@ -447,14 +459,19 @@ public sealed class GitHubArtifactRestConformanceTests
         var member = CensusDescriptor(100);
         var pages = scenario switch
         {
-            "same-page" => new[] { (1, first), (2, DescriptorCensus(101, [member, member])) },
             "changed-descriptor" => new[] { (1, first), (2, DescriptorCensus(101, [CensusDescriptor(100, size: 41)])) },
             "incomplete-descriptor" => new[] { (1, first), (2, Census(101, 100, 1, "opaque")) },
             "malformed-tail" => new[] { (1, first), (2, DescriptorCensus(101,
                 [member, new { id = 0, name = "other" }])) },
-            "repeated-overlap" => new[] { (1, first), (2, overlap), (1, first), (2, overlap) },
+            "repeated-overlap" => new[] { (1, first), (2, overlap), (1, first), (2, overlap), (1, first), (2, overlap) },
+            "changed-across-scans" => new[] { (1, first), (2, overlap),
+                (1, DescriptorCensus(1, [CensusDescriptor(100, 41), CensusDescriptor(100, 41)])) },
+            "count-skew-then-overlap" => new[] { (1, Census(0, 200, 1, "opaque")),
+                (1, DescriptorCensus(1, [member, member])) },
             "replacement-count-skew" => new[] { (1, first), (2, overlap),
                 (1, Census(0, 200, 1, "opaque")) },
+            "mixed-replacement" => new[] { (1, first), (2, overlap), (1, first),
+                (2, DescriptorCensus(102, [member])) },
             _ => throw new ArgumentOutOfRangeException(nameof(scenario)),
         };
         var transport = new CensusTransport(pages);
@@ -463,10 +480,112 @@ public sealed class GitHubArtifactRestConformanceTests
         var result = await store.ListExactAsync(new(new("opaque"), 8), default);
 
         Assert.Equal((OpaqueStoreFailure)expected, result.Failure);
+        Assert.Equal(scenario switch
+        {
+            "changed-descriptor" or "changed-across-scans" => OpaqueStoreListDuplicateReason.DescriptorChanged,
+            "incomplete-descriptor" => OpaqueStoreListDuplicateReason.DescriptorMissing,
+            "repeated-overlap" or "count-skew-then-overlap" => OpaqueStoreListDuplicateReason.RepeatedAfterRefresh,
+            _ => (OpaqueStoreListDuplicateReason?)null,
+        }, result.DuplicateReason);
         Assert.False(result.CountSkew);
         Assert.False(result.Complete);
         Assert.Empty(result.Objects);
         Assert.Equal(pages.Length, store.Rest.Budget.Requests);
+        transport.AssertComplete();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SamePageDuplicateOfEquivalentCanonicalDescriptorDiscardsEveryTaintedScan(bool repeatOnSecondPass)
+    {
+        var original = CensusDescriptor(100);
+        var equivalent = original.Reverse().ToDictionary(pair => pair.Key, pair => pair.Value);
+        equivalent["expires_at"] = "2026-12-10T09:30:00+01:00";
+        var duplicate = (1, DescriptorCensus(1, [original, equivalent]));
+        var clean = (1, Census(1, 201, 1, "opaque"));
+        var transport = new CensusTransport(repeatOnSecondPass ? [duplicate, duplicate, clean] : [duplicate, clean]);
+        using var store = transport.CreateStore();
+
+        var result = await store.ListExactAsync(new(new("opaque"), 8), default);
+
+        Assert.True(result.Succeeded);
+        Assert.Null(result.DuplicateReason);
+        Assert.Equal("201", Assert.Single(result.Objects).ObjectId.Value);
+        Assert.Equal(repeatOnSecondPass ? 3 : 2, store.Rest.Budget.Requests);
+        transport.AssertComplete();
+    }
+
+    [Fact]
+    public async Task TwoCrossPageOverlapsAllowOneFinalUniqueCensus()
+    {
+        var (first, second) = OverlappingCensus();
+        var transport = new CensusTransport((1, first), (2, second), (1, first), (2, second),
+            (1, Census(101, 101, 100, "other")),
+            (2, Census(101, 201, 1, "opaque")));
+        using var store = transport.CreateStore();
+
+        var result = await store.ListExactAsync(new(new("opaque"), 8), default);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("201", Assert.Single(result.Objects).ObjectId.Value);
+        Assert.Equal(6, store.Rest.Budget.Requests);
+        transport.AssertComplete();
+    }
+
+    [Theory]
+    [InlineData("name")]
+    [InlineData("size_in_bytes")]
+    [InlineData("digest")]
+    [InlineData("expired")]
+    [InlineData("expires_at")]
+    [InlineData("workflow_run")]
+    public async Task SameIdChangedCheckedIdentityDoesNotRestart(string field)
+    {
+        var original = CensusDescriptor(100);
+        var changed = CensusDescriptor(100);
+        changed[field] = field switch
+        {
+            "name" => "other",
+            "size_in_bytes" => 41,
+            "digest" => "sha256:" + new string('c', 64),
+            "expired" => true,
+            "expires_at" => "2026-12-11T08:30:00Z",
+            "workflow_run" => new { id = 7002 },
+            _ => throw new ArgumentOutOfRangeException(nameof(field)),
+        };
+        var transport = new CensusTransport((1, DescriptorCensus(1, [original, changed])));
+        using var store = transport.CreateStore();
+
+        var result = await store.ListExactAsync(new(new("opaque"), 8), default);
+
+        Assert.Equal(OpaqueStoreFailure.Duplicate, result.Failure);
+        Assert.Equal(OpaqueStoreListDuplicateReason.DescriptorChanged, result.DuplicateReason);
+        Assert.False(result.Complete);
+        Assert.Empty(result.Objects);
+        transport.AssertComplete();
+    }
+
+    [Theory]
+    [InlineData("size_in_bytes")]
+    [InlineData("digest")]
+    [InlineData("expired")]
+    [InlineData("expires_at")]
+    [InlineData("workflow_run")]
+    public async Task SameIdMissingCheckedIdentityDoesNotRestart(string field)
+    {
+        var original = CensusDescriptor(100);
+        var incomplete = CensusDescriptor(100);
+        Assert.True(incomplete.Remove(field));
+        var transport = new CensusTransport((1, DescriptorCensus(1, [original, incomplete])));
+        using var store = transport.CreateStore();
+
+        var result = await store.ListExactAsync(new(new("opaque"), 8), default);
+
+        Assert.Equal(OpaqueStoreFailure.Duplicate, result.Failure);
+        Assert.Equal(OpaqueStoreListDuplicateReason.DescriptorMissing, result.DuplicateReason);
+        Assert.False(result.Complete);
+        Assert.Empty(result.Objects);
         transport.AssertComplete();
     }
 
@@ -500,15 +619,15 @@ public sealed class GitHubArtifactRestConformanceTests
         );
     }
 
-    private static object CensusDescriptor(int id, int size = 40) => new
+    private static Dictionary<string, object> CensusDescriptor(int id, int size = 40) => new()
     {
-        id,
-        name = ArtifactTransportFormat.PhysicalName("opaque", new string('a', 64)),
-        size_in_bytes = size,
-        digest = "sha256:" + new string('b', 64),
-        expired = false,
-        expires_at = "2026-12-10T08:30:00Z",
-        workflow_run = new { id = 7001 },
+        ["id"] = id,
+        ["name"] = ArtifactTransportFormat.PhysicalName("opaque", new string('a', 64)),
+        ["size_in_bytes"] = size,
+        ["digest"] = "sha256:" + new string('b', 64),
+        ["expired"] = false,
+        ["expires_at"] = "2026-12-10T08:30:00Z",
+        ["workflow_run"] = new { id = 7001 },
     };
 
     private static string DescriptorCensus(int total, IEnumerable<object> artifacts) =>

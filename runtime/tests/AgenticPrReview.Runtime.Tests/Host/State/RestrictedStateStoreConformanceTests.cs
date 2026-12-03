@@ -1276,10 +1276,12 @@ internal sealed class RestrictedStateStoreConformanceDriver(
     System.Action makeNextUploadMayCommitted,
     Func<OpaqueStoreObjectMetadata, Task<OpaqueStoreDeleteResult>>
         observeDeleteOutcomeUnknown,
-    bool provisionalUploadReceipts = false)
+    bool provisionalUploadReceipts = false,
+    bool reconcilesOneShotDuplicateList = false)
 {
     internal IRestrictedStateStore Store => store;
     internal bool ProvisionalUploadReceipts => provisionalUploadReceipts;
+    internal bool ReconcilesOneShotDuplicateList => reconcilesOneShotDuplicateList;
 
     internal Task<OpaqueStoreListResult> ObserveDuplicateListAsync(
         OpaqueStoreObjectMetadata expected) =>
@@ -1330,7 +1332,16 @@ internal static class RestrictedStateStoreConformanceHarness
                 Assert.Single(listed.Objects));
             var duplicate = await driver.ObserveDuplicateListAsync(
                 uploaded.Metadata);
-            Assert.False(duplicate.Succeeded);
+            if (driver.ReconcilesOneShotDuplicateList)
+            {
+                Assert.True(duplicate.Succeeded);
+                Assert.True(duplicate.Complete);
+                Assert.Equal(uploaded.Metadata.Reference, Assert.Single(duplicate.Objects));
+            }
+            else
+            {
+                Assert.False(duplicate.Succeeded);
+            }
 
             var metadata = await store.ReadMetadataAsync(
                 new OpaqueStoreMetadataRequest(uploaded.Metadata.Reference),

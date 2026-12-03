@@ -31,6 +31,9 @@ public sealed class ActionHostStateDiagnosticProjectionTests
     [InlineData((int)StateConflictStage.PublicationResult, (int)StateReconciliationStage.AnchorListDuplicate, null)]
     [InlineData((int)StateConflictStage.IntentAnchorReadback, (int)StateReconciliationStage.PublicationResultPersist, null)]
     [InlineData((int)StateConflictStage.IntentAnchorReadback, (int)StateReconciliationStage.AnchorListDuplicate, "AnchorListDuplicate")]
+    [InlineData((int)StateConflictStage.IntentAnchorReadback, (int)StateReconciliationStage.AnchorListDuplicateDescriptorMissing, "AnchorListDuplicateDescriptorMissing")]
+    [InlineData((int)StateConflictStage.IntentAnchorReadback, (int)StateReconciliationStage.AnchorListDuplicateDescriptorChanged, "AnchorListDuplicateDescriptorChanged")]
+    [InlineData((int)StateConflictStage.IntentAnchorReadback, (int)StateReconciliationStage.AnchorListDuplicateRepeatedAfterRefresh, "AnchorListDuplicateRepeatedAfterRefresh")]
     [InlineData((int)StateConflictStage.IntentAnchorReadback, (int)StateReconciliationStage.AnchorDownloadConflict, "AnchorDownloadConflict")]
     [InlineData((int)StateConflictStage.IntentAnchorReadback, (int)StateReconciliationStage.AnchorInventoryOverflow, "AnchorInventoryOverflow")]
     public void StateConflictAppendsOnlyAnApprovedSubstage(int stage, int substage, string? label)
