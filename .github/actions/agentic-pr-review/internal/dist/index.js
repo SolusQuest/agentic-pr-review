@@ -18681,8 +18681,500 @@ var require_undici = __commonJS({
 // src/action-wrapper/index.ts
 import { fileURLToPath } from "node:url";
 
+// node_modules/@actions/core/lib/command.js
+import * as os from "os";
+
+// node_modules/@actions/core/lib/utils.js
+function toCommandValue(input) {
+  if (input === null || input === void 0) {
+    return "";
+  } else if (typeof input === "string" || input instanceof String) {
+    return input;
+  }
+  return JSON.stringify(input);
+}
+function toCommandProperties(annotationProperties) {
+  if (!Object.keys(annotationProperties).length) {
+    return {};
+  }
+  return {
+    title: annotationProperties.title,
+    file: annotationProperties.file,
+    line: annotationProperties.startLine,
+    endLine: annotationProperties.endLine,
+    col: annotationProperties.startColumn,
+    endColumn: annotationProperties.endColumn
+  };
+}
+
+// node_modules/@actions/core/lib/command.js
+function issueCommand(command, properties, message) {
+  const cmd = new Command(command, properties, message);
+  process.stdout.write(cmd.toString() + os.EOL);
+}
+var CMD_STRING = "::";
+var Command = class {
+  constructor(command, properties, message) {
+    if (!command) {
+      command = "missing.command";
+    }
+    this.command = command;
+    this.properties = properties;
+    this.message = message;
+  }
+  toString() {
+    let cmdStr = CMD_STRING + this.command;
+    if (this.properties && Object.keys(this.properties).length > 0) {
+      cmdStr += " ";
+      let first = true;
+      for (const key in this.properties) {
+        if (this.properties.hasOwnProperty(key)) {
+          const val = this.properties[key];
+          if (val) {
+            if (first) {
+              first = false;
+            } else {
+              cmdStr += ",";
+            }
+            cmdStr += `${key}=${escapeProperty(val)}`;
+          }
+        }
+      }
+    }
+    cmdStr += `${CMD_STRING}${escapeData(this.message)}`;
+    return cmdStr;
+  }
+};
+function escapeData(s) {
+  return toCommandValue(s).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+}
+function escapeProperty(s) {
+  return toCommandValue(s).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A").replace(/:/g, "%3A").replace(/,/g, "%2C");
+}
+
+// node_modules/@actions/core/lib/file-command.js
+import * as crypto from "crypto";
+import * as fs from "fs";
+import * as os2 from "os";
+function issueFileCommand(command, message) {
+  const filePath = process.env[`GITHUB_${command}`];
+  if (!filePath) {
+    throw new Error(`Unable to find environment variable for file command ${command}`);
+  }
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Missing file at path: ${filePath}`);
+  }
+  fs.appendFileSync(filePath, `${toCommandValue(message)}${os2.EOL}`, {
+    encoding: "utf8"
+  });
+}
+function prepareKeyValueMessage(key, value) {
+  const delimiter = `ghadelimiter_${crypto.randomUUID()}`;
+  const convertedValue = toCommandValue(value);
+  if (key.includes(delimiter)) {
+    throw new Error(`Unexpected input: name should not contain the delimiter "${delimiter}"`);
+  }
+  if (convertedValue.includes(delimiter)) {
+    throw new Error(`Unexpected input: value should not contain the delimiter "${delimiter}"`);
+  }
+  return `${key}<<${delimiter}${os2.EOL}${convertedValue}${os2.EOL}${delimiter}`;
+}
+
+// node_modules/@actions/core/lib/core.js
+import * as os4 from "os";
+
+// node_modules/@actions/http-client/lib/index.js
+var tunnel = __toESM(require_tunnel2(), 1);
+var import_undici = __toESM(require_undici(), 1);
+var HttpCodes;
+(function(HttpCodes2) {
+  HttpCodes2[HttpCodes2["OK"] = 200] = "OK";
+  HttpCodes2[HttpCodes2["MultipleChoices"] = 300] = "MultipleChoices";
+  HttpCodes2[HttpCodes2["MovedPermanently"] = 301] = "MovedPermanently";
+  HttpCodes2[HttpCodes2["ResourceMoved"] = 302] = "ResourceMoved";
+  HttpCodes2[HttpCodes2["SeeOther"] = 303] = "SeeOther";
+  HttpCodes2[HttpCodes2["NotModified"] = 304] = "NotModified";
+  HttpCodes2[HttpCodes2["UseProxy"] = 305] = "UseProxy";
+  HttpCodes2[HttpCodes2["SwitchProxy"] = 306] = "SwitchProxy";
+  HttpCodes2[HttpCodes2["TemporaryRedirect"] = 307] = "TemporaryRedirect";
+  HttpCodes2[HttpCodes2["PermanentRedirect"] = 308] = "PermanentRedirect";
+  HttpCodes2[HttpCodes2["BadRequest"] = 400] = "BadRequest";
+  HttpCodes2[HttpCodes2["Unauthorized"] = 401] = "Unauthorized";
+  HttpCodes2[HttpCodes2["PaymentRequired"] = 402] = "PaymentRequired";
+  HttpCodes2[HttpCodes2["Forbidden"] = 403] = "Forbidden";
+  HttpCodes2[HttpCodes2["NotFound"] = 404] = "NotFound";
+  HttpCodes2[HttpCodes2["MethodNotAllowed"] = 405] = "MethodNotAllowed";
+  HttpCodes2[HttpCodes2["NotAcceptable"] = 406] = "NotAcceptable";
+  HttpCodes2[HttpCodes2["ProxyAuthenticationRequired"] = 407] = "ProxyAuthenticationRequired";
+  HttpCodes2[HttpCodes2["RequestTimeout"] = 408] = "RequestTimeout";
+  HttpCodes2[HttpCodes2["Conflict"] = 409] = "Conflict";
+  HttpCodes2[HttpCodes2["Gone"] = 410] = "Gone";
+  HttpCodes2[HttpCodes2["TooManyRequests"] = 429] = "TooManyRequests";
+  HttpCodes2[HttpCodes2["InternalServerError"] = 500] = "InternalServerError";
+  HttpCodes2[HttpCodes2["NotImplemented"] = 501] = "NotImplemented";
+  HttpCodes2[HttpCodes2["BadGateway"] = 502] = "BadGateway";
+  HttpCodes2[HttpCodes2["ServiceUnavailable"] = 503] = "ServiceUnavailable";
+  HttpCodes2[HttpCodes2["GatewayTimeout"] = 504] = "GatewayTimeout";
+})(HttpCodes || (HttpCodes = {}));
+var Headers;
+(function(Headers2) {
+  Headers2["Accept"] = "accept";
+  Headers2["ContentType"] = "content-type";
+})(Headers || (Headers = {}));
+var MediaTypes;
+(function(MediaTypes2) {
+  MediaTypes2["ApplicationJson"] = "application/json";
+})(MediaTypes || (MediaTypes = {}));
+var HttpRedirectCodes = [
+  HttpCodes.MovedPermanently,
+  HttpCodes.ResourceMoved,
+  HttpCodes.SeeOther,
+  HttpCodes.TemporaryRedirect,
+  HttpCodes.PermanentRedirect
+];
+var HttpResponseRetryCodes = [
+  HttpCodes.BadGateway,
+  HttpCodes.ServiceUnavailable,
+  HttpCodes.GatewayTimeout
+];
+
+// node_modules/@actions/core/lib/summary.js
+import { EOL as EOL3 } from "os";
+import { constants, promises } from "fs";
+var __awaiter = function(thisArg, _arguments, P, generator) {
+  function adopt(value) {
+    return value instanceof P ? value : new P(function(resolve) {
+      resolve(value);
+    });
+  }
+  return new (P || (P = Promise))(function(resolve, reject) {
+    function fulfilled(value) {
+      try {
+        step(generator.next(value));
+      } catch (e) {
+        reject(e);
+      }
+    }
+    function rejected(value) {
+      try {
+        step(generator["throw"](value));
+      } catch (e) {
+        reject(e);
+      }
+    }
+    function step(result) {
+      result.done ? resolve(result.value) : adopt(result.value).then(fulfilled, rejected);
+    }
+    step((generator = generator.apply(thisArg, _arguments || [])).next());
+  });
+};
+var { access, appendFile, writeFile } = promises;
+var SUMMARY_ENV_VAR = "GITHUB_STEP_SUMMARY";
+var Summary = class {
+  constructor() {
+    this._buffer = "";
+  }
+  /**
+   * Finds the summary file path from the environment, rejects if env var is not found or file does not exist
+   * Also checks r/w permissions.
+   *
+   * @returns step summary file path
+   */
+  filePath() {
+    return __awaiter(this, void 0, void 0, function* () {
+      if (this._filePath) {
+        return this._filePath;
+      }
+      const pathFromEnv = process.env[SUMMARY_ENV_VAR];
+      if (!pathFromEnv) {
+        throw new Error(`Unable to find environment variable for $${SUMMARY_ENV_VAR}. Check if your runtime environment supports job summaries.`);
+      }
+      try {
+        yield access(pathFromEnv, constants.R_OK | constants.W_OK);
+      } catch (_a) {
+        throw new Error(`Unable to access summary file: '${pathFromEnv}'. Check if the file has correct read/write permissions.`);
+      }
+      this._filePath = pathFromEnv;
+      return this._filePath;
+    });
+  }
+  /**
+   * Wraps content in an HTML tag, adding any HTML attributes
+   *
+   * @param {string} tag HTML tag to wrap
+   * @param {string | null} content content within the tag
+   * @param {[attribute: string]: string} attrs key-value list of HTML attributes to add
+   *
+   * @returns {string} content wrapped in HTML element
+   */
+  wrap(tag, content, attrs = {}) {
+    const htmlAttrs = Object.entries(attrs).map(([key, value]) => ` ${key}="${value}"`).join("");
+    if (!content) {
+      return `<${tag}${htmlAttrs}>`;
+    }
+    return `<${tag}${htmlAttrs}>${content}</${tag}>`;
+  }
+  /**
+   * Writes text in the buffer to the summary buffer file and empties buffer. Will append by default.
+   *
+   * @param {SummaryWriteOptions} [options] (optional) options for write operation
+   *
+   * @returns {Promise<Summary>} summary instance
+   */
+  write(options) {
+    return __awaiter(this, void 0, void 0, function* () {
+      const overwrite = !!(options === null || options === void 0 ? void 0 : options.overwrite);
+      const filePath = yield this.filePath();
+      const writeFunc = overwrite ? writeFile : appendFile;
+      yield writeFunc(filePath, this._buffer, { encoding: "utf8" });
+      return this.emptyBuffer();
+    });
+  }
+  /**
+   * Clears the summary buffer and wipes the summary file
+   *
+   * @returns {Summary} summary instance
+   */
+  clear() {
+    return __awaiter(this, void 0, void 0, function* () {
+      return this.emptyBuffer().write({ overwrite: true });
+    });
+  }
+  /**
+   * Returns the current summary buffer as a string
+   *
+   * @returns {string} string of summary buffer
+   */
+  stringify() {
+    return this._buffer;
+  }
+  /**
+   * If the summary buffer is empty
+   *
+   * @returns {boolen} true if the buffer is empty
+   */
+  isEmptyBuffer() {
+    return this._buffer.length === 0;
+  }
+  /**
+   * Resets the summary buffer without writing to summary file
+   *
+   * @returns {Summary} summary instance
+   */
+  emptyBuffer() {
+    this._buffer = "";
+    return this;
+  }
+  /**
+   * Adds raw text to the summary buffer
+   *
+   * @param {string} text content to add
+   * @param {boolean} [addEOL=false] (optional) append an EOL to the raw text (default: false)
+   *
+   * @returns {Summary} summary instance
+   */
+  addRaw(text, addEOL = false) {
+    this._buffer += text;
+    return addEOL ? this.addEOL() : this;
+  }
+  /**
+   * Adds the operating system-specific end-of-line marker to the buffer
+   *
+   * @returns {Summary} summary instance
+   */
+  addEOL() {
+    return this.addRaw(EOL3);
+  }
+  /**
+   * Adds an HTML codeblock to the summary buffer
+   *
+   * @param {string} code content to render within fenced code block
+   * @param {string} lang (optional) language to syntax highlight code
+   *
+   * @returns {Summary} summary instance
+   */
+  addCodeBlock(code, lang) {
+    const attrs = Object.assign({}, lang && { lang });
+    const element = this.wrap("pre", this.wrap("code", code), attrs);
+    return this.addRaw(element).addEOL();
+  }
+  /**
+   * Adds an HTML list to the summary buffer
+   *
+   * @param {string[]} items list of items to render
+   * @param {boolean} [ordered=false] (optional) if the rendered list should be ordered or not (default: false)
+   *
+   * @returns {Summary} summary instance
+   */
+  addList(items, ordered = false) {
+    const tag = ordered ? "ol" : "ul";
+    const listItems = items.map((item) => this.wrap("li", item)).join("");
+    const element = this.wrap(tag, listItems);
+    return this.addRaw(element).addEOL();
+  }
+  /**
+   * Adds an HTML table to the summary buffer
+   *
+   * @param {SummaryTableCell[]} rows table rows
+   *
+   * @returns {Summary} summary instance
+   */
+  addTable(rows) {
+    const tableBody = rows.map((row) => {
+      const cells = row.map((cell) => {
+        if (typeof cell === "string") {
+          return this.wrap("td", cell);
+        }
+        const { header, data, colspan, rowspan } = cell;
+        const tag = header ? "th" : "td";
+        const attrs = Object.assign(Object.assign({}, colspan && { colspan }), rowspan && { rowspan });
+        return this.wrap(tag, data, attrs);
+      }).join("");
+      return this.wrap("tr", cells);
+    }).join("");
+    const element = this.wrap("table", tableBody);
+    return this.addRaw(element).addEOL();
+  }
+  /**
+   * Adds a collapsable HTML details element to the summary buffer
+   *
+   * @param {string} label text for the closed state
+   * @param {string} content collapsable content
+   *
+   * @returns {Summary} summary instance
+   */
+  addDetails(label, content) {
+    const element = this.wrap("details", this.wrap("summary", label) + content);
+    return this.addRaw(element).addEOL();
+  }
+  /**
+   * Adds an HTML image tag to the summary buffer
+   *
+   * @param {string} src path to the image you to embed
+   * @param {string} alt text description of the image
+   * @param {SummaryImageOptions} options (optional) addition image attributes
+   *
+   * @returns {Summary} summary instance
+   */
+  addImage(src, alt, options) {
+    const { width, height } = options || {};
+    const attrs = Object.assign(Object.assign({}, width && { width }), height && { height });
+    const element = this.wrap("img", null, Object.assign({ src, alt }, attrs));
+    return this.addRaw(element).addEOL();
+  }
+  /**
+   * Adds an HTML section heading element
+   *
+   * @param {string} text heading text
+   * @param {number | string} [level=1] (optional) the heading level, default: 1
+   *
+   * @returns {Summary} summary instance
+   */
+  addHeading(text, level) {
+    const tag = `h${level}`;
+    const allowedTag = ["h1", "h2", "h3", "h4", "h5", "h6"].includes(tag) ? tag : "h1";
+    const element = this.wrap(allowedTag, text);
+    return this.addRaw(element).addEOL();
+  }
+  /**
+   * Adds an HTML thematic break (<hr>) to the summary buffer
+   *
+   * @returns {Summary} summary instance
+   */
+  addSeparator() {
+    const element = this.wrap("hr", null);
+    return this.addRaw(element).addEOL();
+  }
+  /**
+   * Adds an HTML line break (<br>) to the summary buffer
+   *
+   * @returns {Summary} summary instance
+   */
+  addBreak() {
+    const element = this.wrap("br", null);
+    return this.addRaw(element).addEOL();
+  }
+  /**
+   * Adds an HTML blockquote to the summary buffer
+   *
+   * @param {string} text quote text
+   * @param {string} cite (optional) citation url
+   *
+   * @returns {Summary} summary instance
+   */
+  addQuote(text, cite) {
+    const attrs = Object.assign({}, cite && { cite });
+    const element = this.wrap("blockquote", text, attrs);
+    return this.addRaw(element).addEOL();
+  }
+  /**
+   * Adds an HTML anchor tag to the summary buffer
+   *
+   * @param {string} text link text/content
+   * @param {string} href hyperlink
+   *
+   * @returns {Summary} summary instance
+   */
+  addLink(text, href) {
+    const element = this.wrap("a", text, { href });
+    return this.addRaw(element).addEOL();
+  }
+};
+var _summary = new Summary();
+var summary = _summary;
+
+// node_modules/@actions/core/lib/platform.js
+import os3 from "os";
+
+// node_modules/@actions/io/lib/io-util.js
+import * as fs2 from "fs";
+var { chmod, copyFile, lstat, mkdir, open, readdir, rename, rm, rmdir, stat, symlink, unlink } = fs2.promises;
+var IS_WINDOWS = process.platform === "win32";
+var READONLY = fs2.constants.O_RDONLY;
+
+// node_modules/@actions/exec/lib/toolrunner.js
+var IS_WINDOWS2 = process.platform === "win32";
+
+// node_modules/@actions/core/lib/platform.js
+var platform = os3.platform();
+var arch = os3.arch();
+
+// node_modules/@actions/core/lib/core.js
+var ExitCode;
+(function(ExitCode2) {
+  ExitCode2[ExitCode2["Success"] = 0] = "Success";
+  ExitCode2[ExitCode2["Failure"] = 1] = "Failure";
+})(ExitCode || (ExitCode = {}));
+function setSecret(secret) {
+  issueCommand("add-mask", {}, secret);
+}
+function getInput(name, options) {
+  const val = process.env[`INPUT_${name.replace(/ /g, "_").toUpperCase()}`] || "";
+  if (options && options.required && !val) {
+    throw new Error(`Input required and not supplied: ${name}`);
+  }
+  if (options && options.trimWhitespace === false) {
+    return val;
+  }
+  return val.trim();
+}
+function setOutput(name, value) {
+  const filePath = process.env["GITHUB_OUTPUT"] || "";
+  if (filePath) {
+    return issueFileCommand("OUTPUT", prepareKeyValueMessage(name, value));
+  }
+  process.stdout.write(os4.EOL);
+  issueCommand("set-output", { name }, toCommandValue(value));
+}
+function error(message, properties = {}) {
+  issueCommand("error", toCommandProperties(properties), message instanceof Error ? message.toString() : message);
+}
+function warning(message, properties = {}) {
+  issueCommand("warning", toCommandProperties(properties), message instanceof Error ? message.toString() : message);
+}
+
 // src/action-wrapper/launcher/action-candidate.ts
-import { lstat as lstat5, mkdir as mkdir2, realpath as realpath4, writeFile } from "node:fs/promises";
+import { lstat as lstat6, mkdir as mkdir3, realpath as realpath4, writeFile as writeFile2 } from "node:fs/promises";
 import path5 from "node:path";
 
 // scripts/release/build-payload.format.mjs
@@ -18706,8 +19198,8 @@ function dependencyVersionAllowed(id, version, selectedSolusVersion = null) {
 }
 
 // scripts/release/build-payload.format.mjs
-import { constants } from "node:fs";
-import { chmod, mkdir, mkdtemp, open, rm } from "node:fs/promises";
+import { constants as constants3 } from "node:fs";
+import { chmod as chmod2, mkdir as mkdir2, mkdtemp, open as open2, rm as rm2 } from "node:fs/promises";
 import { join } from "node:path";
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 var NOTICE_MAXIMUM_BYTES = 1024 * 1024;
@@ -18792,9 +19284,9 @@ function inventory(spec, bytes) {
   return { path: spec.path, mode: spec.mode, size: bytes.length, sha256: sha256(bytes) };
 }
 async function readBoundedFile(path8, cap) {
-  const handle = await open(
+  const handle = await open2(
     path8,
-    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+    constants3.O_RDONLY | (constants3.O_NOFOLLOW ?? 0) | (constants3.O_NONBLOCK ?? 0)
   );
   try {
     const before = await handle.stat();
@@ -19132,16 +19624,16 @@ async function materializeManagedPackage(bytes, expected, parent) {
   const inspected = inspectManagedPackage(Buffer.from(bytes), expected);
   const root = await mkdtemp(join(parent, "apr-managed-package-"));
   try {
-    await chmod(root, 448);
+    await chmod2(root, 448);
     for (const file of inspected.files) {
       const parts = file.path.split("/");
       for (let i = 1; i < parts.length; i++)
-        await mkdir(join(root, ...parts.slice(0, i)), { mode: 448 }).catch((error2) => {
+        await mkdir2(join(root, ...parts.slice(0, i)), { mode: 448 }).catch((error2) => {
           if (error2.code !== "EEXIST") throw error2;
         });
-      const handle = await open(
+      const handle = await open2(
         join(root, file.path),
-        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0),
+        constants3.O_WRONLY | constants3.O_CREAT | constants3.O_EXCL | (constants3.O_NOFOLLOW ?? 0),
         420
       );
       try {
@@ -19157,7 +19649,7 @@ async function materializeManagedPackage(bytes, expected, parent) {
       manifest: inspected.manifest
     };
   } catch (error2) {
-    await rm(root, { recursive: true, force: true });
+    await rm2(root, { recursive: true, force: true });
     throw error2;
   }
 }
@@ -19389,6 +19881,41 @@ function parseManagedPayloadMap(bytes) {
   }
 }
 
+// src/action-wrapper/launcher/release-read.ts
+function takeReleaseReadToken(environment) {
+  const token = environment.APR_RELEASE_READ_TOKEN;
+  delete environment.APR_RELEASE_READ_TOKEN;
+  if (!token) return void 0;
+  if (!/^[!-~]{1,2048}$/u.test(token)) fail("wrapper_release_read_token_invalid");
+  return token;
+}
+async function readReleaseResponse(url, options, transport, token) {
+  const prefix = `/repos/${PAYLOAD_REPOSITORY}/`;
+  const route = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length) : "";
+  const fixedQuery = route.startsWith("git/trees/") ? "?recursive=1" : route.endsWith("/assets") ? "?per_page=100" : "";
+  const admitToken = token && options.method === "GET" && url.origin === "https://api.github.com" && !url.username && !url.password && !url.hash && url.search === fixedQuery && /^(?:commits\/v[0-9]+\.[0-9]+\.[0-9]+-internal\.[1-9][0-9]*|git\/(?:commits|trees)\/[a-f0-9]{40}|releases\/(?:tags\/payload-v[0-9]+\.[0-9]+\.[0-9]+-internal\.[1-9][0-9]*|[1-9][0-9]*\/assets))$/u.test(
+    route
+  );
+  function send(credential) {
+    options.signal?.throwIfAborted();
+    return new Promise((resolve, reject) => {
+      const outgoing = transport(
+        url,
+        credential ? { ...options, headers: { ...options.headers, Authorization: `Bearer ${credential}` } } : options,
+        resolve
+      );
+      outgoing.once("error", reject);
+      outgoing.end();
+    });
+  }
+  const response = await send(admitToken ? token : void 0);
+  if (admitToken && (response.statusCode === 401 || response.statusCode === 404 || response.statusCode === 403 && response.headers["x-ratelimit-remaining"] !== "0" && response.headers["retry-after"] === void 0)) {
+    response.destroy();
+    return send();
+  }
+  return response;
+}
+
 // src/action-wrapper/launcher/action-source.ts
 var ACTION_PATH = ".github/actions/agentic-pr-review";
 var METADATA_LIMIT = 256 * 1024;
@@ -19419,7 +19946,14 @@ async function resolveManaged(request, transport) {
     fail("wrapper_action_source_context_invalid");
   }
   try {
-    const get = (route, maximum) => metadata(route, "application/vnd.github+json", transport, signal, maximum);
+    const get = (route, maximum) => metadata(
+      route,
+      "application/vnd.github+json",
+      transport,
+      signal,
+      maximum,
+      request.releaseReadToken
+    );
     const source = lowerHex(actionRef, 40) ? actionRef : asRecord(await get(`/commits/${version}`))?.sha;
     if (!lowerHex(source, 40)) fail("wrapper_action_source_commit_invalid");
     const commit = asRecord(await get(`/git/commits/${source}`));
@@ -19462,27 +19996,21 @@ async function installedBytes(root, relative, maximum, mapBytes) {
 function gitBlobSha(bytes) {
   return createHash2("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
-async function metadata(route, accept, transport, signal, maximum = METADATA_LIMIT) {
-  signal.throwIfAborted();
-  const response = await new Promise(
-    (resolveResponse, reject) => {
-      const outgoing = transport(
-        new URL(`https://api.github.com/repos/${PAYLOAD_REPOSITORY}${route}`),
-        {
-          method: "GET",
-          agent: false,
-          signal,
-          headers: {
-            "User-Agent": "agentic-pr-review-action-source",
-            Accept: accept,
-            "X-GitHub-Api-Version": "2022-11-28"
-          }
-        },
-        resolveResponse
-      );
-      outgoing.once("error", reject);
-      outgoing.end();
-    }
+async function metadata(route, accept, transport, signal, maximum = METADATA_LIMIT, releaseReadToken) {
+  const response = await readReleaseResponse(
+    new URL(`https://api.github.com/repos/${PAYLOAD_REPOSITORY}${route}`),
+    {
+      method: "GET",
+      agent: false,
+      signal,
+      headers: {
+        "User-Agent": "agentic-pr-review-action-source",
+        Accept: accept,
+        "X-GitHub-Api-Version": "2022-11-28"
+      }
+    },
+    transport,
+    releaseReadToken
   ).catch(() => fail("wrapper_action_source_metadata_transport_failed"));
   try {
     const status = response.statusCode;
@@ -19525,12 +20053,12 @@ function asRecord(value) {
 }
 
 // src/action-wrapper/launcher/managed-scratch-owner.ts
-import { constants as constants2 } from "node:fs";
-import { lstat, mkdtemp as mkdtemp2, open as open2, opendir, rm as rm2 } from "node:fs/promises";
+import { constants as constants4 } from "node:fs";
+import { lstat as lstat2, mkdtemp as mkdtemp2, open as open3, opendir, rm as rm3 } from "node:fs/promises";
 import path2 from "node:path";
 var MAX_DEPTH = 128;
 var MAX_ENTRIES = 262144;
-var directoryFlags = constants2.O_RDONLY | constants2.O_DIRECTORY | constants2.O_NOFOLLOW;
+var directoryFlags = constants4.O_RDONLY | constants4.O_DIRECTORY | constants4.O_NOFOLLOW;
 function invalid() {
   throw new Error("wrapper_managed_scratch_invalid");
 }
@@ -19551,16 +20079,16 @@ function createManagedScratch(parent) {
 async function ownManagedScratch(parent, expected) {
   const uid = process.getuid?.();
   if (process.platform !== "linux" || uid === void 0) invalid();
-  const parentHandle = await open2(parent, directoryFlags | constants2.O_NONBLOCK);
+  const parentHandle = await open3(parent, directoryFlags | constants4.O_NONBLOCK);
   let rootHandle;
   try {
     const parentIdentity = await parentHandle.stat({ bigint: true });
-    if (!sameIdentity(parentIdentity, await lstat(parent, { bigint: true }))) invalid();
+    if (!sameIdentity(parentIdentity, await lstat2(parent, { bigint: true }))) invalid();
     if (expected && (parentIdentity.dev.toString() !== expected.parentDev || parentIdentity.ino.toString() !== expected.parentIno))
       invalid();
     const created = expected?.tempRoot ?? await mkdtemp2(fdPath(parentHandle, "apr-w1-"));
     const name = path2.basename(created);
-    rootHandle = await open2(fdPath(parentHandle, name), directoryFlags | constants2.O_NONBLOCK);
+    rootHandle = await open3(fdPath(parentHandle, name), directoryFlags | constants4.O_NONBLOCK);
     const rootIdentity = await rootHandle.stat({ bigint: true });
     if (!rootIdentity.isDirectory() || rootIdentity.uid !== BigInt(uid)) invalid();
     if (expected) {
@@ -19572,8 +20100,8 @@ async function ownManagedScratch(parent, expected) {
     let cleanup;
     let detached = false;
     const checkRoot2 = async () => {
-      const parentNamed = await lstat(parent, { bigint: true });
-      const rootNamed = await lstat(fdPath(parentHandle, name), { bigint: true });
+      const parentNamed = await lstat2(parent, { bigint: true });
+      const rootNamed = await lstat2(fdPath(parentHandle, name), { bigint: true });
       if (!parentNamed.isDirectory() || !sameIdentity(parentIdentity, parentNamed) || !sameIdentity(parentIdentity, await parentHandle.stat({ bigint: true })) || !rootNamed.isDirectory() || !sameIdentity(rootIdentity, rootNamed) || !sameIdentity(rootIdentity, await root.stat({ bigint: true })))
         invalid();
     };
@@ -19611,14 +20139,14 @@ async function ownManagedScratch(parent, expected) {
             for await (const child2 of children) {
               if (++entries > MAX_ENTRIES) invalid();
               const named = fdPath(directory, child2.name);
-              const before = await lstat(named, { bigint: true });
+              const before = await lstat2(named, { bigint: true });
               if (before.uid !== BigInt(uid) || before.dev !== rootIdentity.dev) invalid();
               if (!before.isDirectory()) continue;
-              const nested = await open2(named, directoryFlags | constants2.O_NONBLOCK);
+              const nested = await open3(named, directoryFlags | constants4.O_NONBLOCK);
               try {
                 if (!sameIdentity(before, await nested.stat({ bigint: true }))) invalid();
                 await restore(nested, depth + 1);
-                if (!sameIdentity(before, await lstat(named, { bigint: true }))) invalid();
+                if (!sameIdentity(before, await lstat2(named, { bigint: true }))) invalid();
               } finally {
                 await nested.close();
               }
@@ -19627,7 +20155,7 @@ async function ownManagedScratch(parent, expected) {
           };
           await restore(root, 0);
           await checkRoot2();
-          await rm2(fdPath(parentHandle, name), { recursive: true, force: false });
+          await rm3(fdPath(parentHandle, name), { recursive: true, force: false });
         } catch (error2) {
           failures.push(error2);
         }
@@ -19647,15 +20175,15 @@ async function ownManagedScratch(parent, expected) {
 }
 
 // src/action-wrapper/launcher/payload-staging.ts
-import { constants as constants3 } from "node:fs";
+import { constants as constants5 } from "node:fs";
 import {
-  chmod as chmod2,
-  lstat as lstat2,
+  chmod as chmod3,
+  lstat as lstat3,
   mkdtemp as mkdtemp3,
-  open as open3,
+  open as open4,
   opendir as opendir2,
   realpath,
-  rm as rm3
+  rm as rm4
 } from "node:fs/promises";
 import path3 from "node:path";
 var ManagedTreeInUseError = class extends Error {
@@ -19666,10 +20194,10 @@ var ManagedTreeInUseError = class extends Error {
 };
 var managedOwners;
 function directoryFlags2() {
-  return constants3.O_RDONLY | constants3.O_DIRECTORY | constants3.O_NOFOLLOW;
+  return constants5.O_RDONLY | constants5.O_DIRECTORY | constants5.O_NOFOLLOW;
 }
 function fileFlags() {
-  return constants3.O_RDONLY | constants3.O_NOFOLLOW | constants3.O_NONBLOCK;
+  return constants5.O_RDONLY | constants5.O_NOFOLLOW | constants5.O_NONBLOCK;
 }
 function fdPath2(handle, child2 = "") {
   return `/proc/self/fd/${handle.fd}${child2 ? `/${child2}` : ""}`;
@@ -19694,17 +20222,17 @@ async function names(handle, maximum) {
   return result.sort();
 }
 async function checkRoot(owner) {
-  const parent = await lstat2(owner.parent);
+  const parent = await lstat3(owner.parent);
   requireOwned(parent, true, 448);
   if (!sameIdentity2(parent, owner.parentIdentity)) fail("wrapper_managed_tree_invalid");
-  const root = await lstat2(fdPath2(owner.parentHandle, owner.name));
+  const root = await lstat3(fdPath2(owner.parentHandle, owner.name));
   if (!root.isDirectory() || !sameIdentity2(root, await owner.rootHandle.stat()))
     fail("wrapper_managed_tree_invalid");
 }
 async function checkFile(guard, named, initial) {
   const before = await guard.handle.stat();
   requireOwned(before, false, initial ? 420 : 256);
-  if (!sameSnapshot(before, guard.snapshot) || !sameSnapshot(before, await lstat2(named)))
+  if (!sameSnapshot(before, guard.snapshot) || !sameSnapshot(before, await lstat3(named)))
     fail("wrapper_managed_tree_invalid");
   const bytes = Buffer.alloc(guard.member.size + 1);
   let offset = 0;
@@ -19714,7 +20242,7 @@ async function checkFile(guard, named, initial) {
     offset += bytesRead;
   }
   const after = await guard.handle.stat();
-  if (offset !== guard.member.size || sha256(bytes.subarray(0, offset)) !== guard.member.sha256 || !sameSnapshot(before, after) || !sameSnapshot(after, await lstat2(named)))
+  if (offset !== guard.member.size || sha256(bytes.subarray(0, offset)) !== guard.member.sha256 || !sameSnapshot(before, after) || !sameSnapshot(after, await lstat3(named)))
     fail("wrapper_managed_tree_invalid");
   if (initial) {
     await guard.handle.chmod(256);
@@ -19738,14 +20266,14 @@ async function audit(owner, initial, signal, reopening = false) {
       signal.throwIfAborted();
       const child2 = relative ? `${relative}/${name}` : name;
       const named = fdPath2(handle, name);
-      const stat2 = await lstat2(named);
+      const stat2 = await lstat3(named);
       if (owner.children.has(child2)) {
         requireOwned(stat2, true, initial && !reopening ? 448 : 320);
-        const directory = await open3(named, directoryFlags2());
+        const directory = await open4(named, directoryFlags2());
         try {
           if (!sameSnapshot(stat2, await directory.stat())) fail("wrapper_managed_tree_invalid");
           await walk(child2, directory);
-          if (!sameSnapshot(await lstat2(named), await directory.stat()))
+          if (!sameSnapshot(await lstat3(named), await directory.stat()))
             fail("wrapper_managed_tree_invalid");
         } finally {
           await directory.close();
@@ -19756,7 +20284,7 @@ async function audit(owner, initial, signal, reopening = false) {
           requireOwned(stat2, false, reopening ? 256 : 420);
           const member = owner.receipt.members.find((item) => item.path === child2);
           if (stat2.size !== member.size) fail("wrapper_managed_tree_invalid");
-          const opened = await open3(named, fileFlags());
+          const opened = await open4(named, fileFlags());
           guard = { handle: opened, member, snapshot: stat2 };
           owner.files.set(child2, guard);
         }
@@ -19788,11 +20316,11 @@ async function restoreDirectories(owner, partial = false) {
     for (const name of owner.children.get(relative) ?? []) {
       const child2 = relative ? `${relative}/${name}` : name;
       if (!owner.children.has(child2)) continue;
-      const stat2 = await lstat2(fdPath2(handle, name));
+      const stat2 = await lstat3(fdPath2(handle, name));
       const expected = owner.directories.get(child2);
       if (!expected && !partial || expected && !sameIdentity2(stat2, expected) || !stat2.isDirectory() || stat2.uid !== process.getuid?.())
         fail("wrapper_managed_tree_invalid");
-      const directory = await open3(fdPath2(handle, name), directoryFlags2());
+      const directory = await open4(fdPath2(handle, name), directoryFlags2());
       try {
         if (!sameIdentity2(await directory.stat(), expected ?? stat2))
           fail("wrapper_managed_tree_invalid");
@@ -19815,7 +20343,7 @@ function disposeOwner(owner) {
         await closeFiles(owner);
         await restoreDirectories(owner);
         await checkRoot(owner);
-        await rm3(fdPath2(owner.parentHandle, owner.name), { recursive: true, force: false });
+        await rm4(fdPath2(owner.parentHandle, owner.name), { recursive: true, force: false });
         owner.removed = true;
       }
       await owner.rootHandle.close();
@@ -19838,7 +20366,7 @@ async function admitManagedPayload(request) {
   const workspace = await realpath(request.workspace);
   if (parent === workspace || parent.startsWith(`${workspace}${path3.sep}`))
     fail("wrapper_managed_tree_invalid");
-  const parentHandle = await open3(parent, directoryFlags2());
+  const parentHandle = await open4(parent, directoryFlags2());
   let rootHandle;
   let owner;
   let name;
@@ -19850,7 +20378,7 @@ async function admitManagedPayload(request) {
     if (request.existingRoot !== void 0 && (!path3.isAbsolute(materialized.root) || path3.dirname(materialized.root) !== parent || materialized.root !== path3.join(parent, path3.basename(materialized.root))))
       fail("wrapper_managed_tree_invalid");
     name = path3.basename(materialized.root);
-    rootHandle = await open3(fdPath2(parentHandle, name), directoryFlags2());
+    rootHandle = await open4(fdPath2(parentHandle, name), directoryFlags2());
     const children = /* @__PURE__ */ new Map([["", []]]);
     for (const member of map.payload.members) {
       const parts = member.path.split("/");
@@ -19911,7 +20439,7 @@ async function admitManagedPayload(request) {
         if (request.existingRoot === void 0) await restoreDirectories(owner, true);
       }
       if (name !== void 0 && request.existingRoot === void 0)
-        await rm3(fdPath2(parentHandle, name), { recursive: true, force: true });
+        await rm4(fdPath2(parentHandle, name), { recursive: true, force: true });
     } finally {
       await rootHandle?.close();
       await parentHandle.close();
@@ -19955,18 +20483,18 @@ async function acquireVerifiedManagedTreeLease(tree, signal) {
 
 // src/action-wrapper/launcher/prepared-payload.ts
 import { createHash as createHash3 } from "node:crypto";
-import { lstat as lstat3, open as open4, realpath as realpath2 } from "node:fs/promises";
+import { lstat as lstat4, open as open5, realpath as realpath2 } from "node:fs/promises";
 async function digestEventJson(eventJsonPath) {
   try {
-    const before = await lstat3(eventJsonPath);
+    const before = await lstat4(eventJsonPath);
     if (!before.isFile() || before.isSymbolicLink()) fail("wrapper_event_json_invalid");
-    const handle = await open4(eventJsonPath, "r");
+    const handle = await open5(eventJsonPath, "r");
     try {
       const openedBefore = await handle.stat();
       if (!sameFile(before, openedBefore)) fail("wrapper_event_json_invalid");
       const digest = await digestHandle(handle);
       const openedAfter = await handle.stat();
-      const namedAfter = await lstat3(eventJsonPath);
+      const namedAfter = await lstat4(eventJsonPath);
       if (!sameFile(openedBefore, openedAfter) || !sameFile(openedAfter, namedAfter) || openedBefore.size !== openedAfter.size || openedBefore.mtimeMs !== openedAfter.mtimeMs) {
         fail("wrapper_event_json_invalid");
       }
@@ -19994,8 +20522,8 @@ var METADATA_MAXIMUM_BYTES = 256 * 1024;
 
 // src/action-wrapper/launcher/managed-runtime.ts
 import { createHash as createHash4 } from "node:crypto";
-import { constants as constants4, read } from "node:fs";
-import { lstat as lstat4, open as open5, opendir as opendir3, realpath as realpath3 } from "node:fs/promises";
+import { constants as constants6, read } from "node:fs";
+import { lstat as lstat5, open as open6, opendir as opendir3, realpath as realpath3 } from "node:fs/promises";
 import path4 from "node:path";
 var MAXIMUM_RUNTIME_ENTRIES = 1024;
 var MAXIMUM_RUNTIME_FILE_BYTES = 64 * 1024 * 1024;
@@ -20065,23 +20593,23 @@ async function admitManagedRuntime(request) {
       !inside(root, workspace) && !inside(path4.resolve(request.trustedRuntimeRoot), path4.resolve(request.workspace)) && !inside(tempRoot, workspace) && !inside(tempRoot, root) && !inside(root, tempRoot)
     );
     for (let ancestor = root; ; ancestor = path4.dirname(ancestor)) {
-      const stat2 = await lstat4(ancestor);
+      const stat2 = await lstat5(ancestor);
       prerequisite(
         stat2.isDirectory() && (stat2.uid === 0 || stat2.uid === process.getuid?.()) && ((stat2.mode & 18) === 0 || ancestor !== root && stat2.uid === 0 && (stat2.mode & 512) !== 0)
       );
       if (path4.dirname(ancestor) === ancestor) break;
     }
-    const scratch = await lstat4(tempRoot);
+    const scratch = await lstat5(tempRoot);
     prerequisite(
       scratch.isDirectory() && scratch.uid === process.getuid?.() && (scratch.mode & 4095) === 448
     );
     const guardedOpen = async (named, directory) => {
       request.signal.throwIfAborted();
-      const before = await lstat4(named);
+      const before = await lstat5(named);
       trustedKind(before, directory);
-      const handle = await open5(
+      const handle = await open6(
         named,
-        constants4.O_RDONLY | constants4.O_NOFOLLOW | constants4.O_NONBLOCK | (directory ? constants4.O_DIRECTORY : 0)
+        constants6.O_RDONLY | constants6.O_NOFOLLOW | constants6.O_NONBLOCK | (directory ? constants6.O_DIRECTORY : 0)
       );
       handles.add(handle);
       prerequisite(snapshot(before, await handle.stat()));
@@ -20104,7 +20632,7 @@ async function admitManagedRuntime(request) {
     const frameworkRoot = path4.join(root, "shared/Microsoft.NETCore.App");
     const ancestors = /* @__PURE__ */ new Map();
     for (const directory of ["host", "host/fxr", "shared", "shared/Microsoft.NETCore.App"]) {
-      const stat2 = await lstat4(path4.join(root, directory));
+      const stat2 = await lstat5(path4.join(root, directory));
       trustedKind(stat2, true);
       ancestors.set(directory, stat2);
     }
@@ -20142,7 +20670,7 @@ async function admitManagedRuntime(request) {
         request.signal.throwIfAborted();
         prerequisite(++count <= MAXIMUM_RUNTIME_ENTRIES);
         const named = path4.join(root, relative);
-        const before = await lstat4(named);
+        const before = await lstat5(named);
         const directory = before.isDirectory();
         trustedKind(before, directory);
         seen.add(relative);
@@ -20174,7 +20702,7 @@ async function admitManagedRuntime(request) {
             if (handle !== executableHandle) await closeHandle(handle);
           }
         }
-        prerequisite(snapshot(before, await lstat4(named)));
+        prerequisite(snapshot(before, await lstat5(named)));
         if (initial)
           ledger.set(relative, { stat: before, ...digest === void 0 ? {} : { digest } });
         else {
@@ -20204,16 +20732,16 @@ async function admitManagedRuntime(request) {
       try {
         request.signal.throwIfAborted();
         prerequisite(
-          await realpath3(request.trustedRuntimeRoot) === root && snapshot(rootStat, await lstat4(root)) && snapshot(rootStat, await rootHandle.stat())
+          await realpath3(request.trustedRuntimeRoot) === root && snapshot(rootStat, await lstat5(root)) && snapshot(rootStat, await rootHandle.stat())
         );
         prerequisite(
-          snapshot(scratch, await lstat4(tempRoot)) && snapshot(scratch, await scratchHandle.stat())
+          snapshot(scratch, await lstat5(tempRoot)) && snapshot(scratch, await scratchHandle.stat())
         );
         prerequisite(
           JSON.stringify(await versionNames(fxrRoot)) === JSON.stringify(fxrVersions) && JSON.stringify(await versionNames(frameworkRoot)) === JSON.stringify(frameworkVersions)
         );
         for (const [directory, expected] of ancestors) {
-          const stat2 = await lstat4(path4.join(root, directory));
+          const stat2 = await lstat5(path4.join(root, directory));
           trustedKind(stat2, true);
           prerequisite(snapshot(expected, stat2));
         }
@@ -20363,6 +20891,7 @@ async function installed(context) {
     mapBytes,
     actionRepository: process.env.GITHUB_ACTION_REPOSITORY,
     actionRef: process.env.GITHUB_ACTION_REF,
+    releaseReadToken: context.releaseReadToken,
     signal: AbortSignal.any([context.signal, AbortSignal.timeout(6e4)])
   });
   return { map, mapBytes, actionSourceSha };
@@ -20374,7 +20903,7 @@ async function storage(context) {
   if (root === workspace || root.startsWith(workspace + path5.sep))
     fail("wrapper_candidate_invalid");
   for (let parent = root; ; parent = path5.dirname(parent)) {
-    const stat2 = await lstat5(parent);
+    const stat2 = await lstat6(parent);
     if (!stat2.isDirectory() || stat2.uid !== 0 && stat2.uid !== process.getuid?.() || (stat2.mode & 18) !== 0 && !(stat2.uid === 0 && (stat2.mode & 512) !== 0))
       fail("wrapper_candidate_invalid");
     if (path5.dirname(parent) === parent) break;
@@ -20388,7 +20917,7 @@ function child(root, relative) {
 }
 async function claim(root) {
   try {
-    await mkdir2(path5.join(root, "claimed"), { mode: 448 });
+    await mkdir3(path5.join(root, "claimed"), { mode: 448 });
     return true;
   } catch (error2) {
     if (error2.code === "EEXIST") return false;
@@ -20407,7 +20936,7 @@ async function acquireActionCandidate(context, encoded) {
     claimed = await claim(owner.tempRoot);
     if (!claimed) fail("wrapper_candidate_claimed");
     const filename = path5.join(owner.tempRoot, "candidate.json");
-    const stat2 = await lstat5(filename);
+    const stat2 = await lstat6(filename);
     if (!stat2.isFile() || stat2.nlink !== 1 || stat2.uid !== process.getuid?.() || (stat2.mode & 4095) !== 256)
       fail("wrapper_candidate_invalid");
     const row = exactRecord(
@@ -20418,7 +20947,7 @@ async function acquireActionCandidate(context, encoded) {
       fail("wrapper_candidate_invalid");
     const root = child(owner.tempRoot, row.payloadRoot), runtimeRoot = child(owner.tempRoot, row.runtimeRoot);
     const runtimeArchivePath = child(owner.tempRoot, row.runtimeArchive);
-    const payloadStat = await lstat5(root, { bigint: true }), runtimeStat = await lstat5(runtimeRoot, { bigint: true });
+    const payloadStat = await lstat6(root, { bigint: true }), runtimeStat = await lstat6(runtimeRoot, { bigint: true });
     if (payloadStat.dev.toString() !== row.payloadDev || payloadStat.ino.toString() !== row.payloadIno || runtimeStat.dev.toString() !== row.runtimeDev || runtimeStat.ino.toString() !== row.runtimeIno)
       fail("wrapper_candidate_invalid");
     const archive = await readBoundedFile(
@@ -20462,9 +20991,49 @@ async function acquireActionCandidate(context, encoded) {
   }
 }
 
+// src/action-wrapper/composite-preparation.ts
+var preparationCodes = /* @__PURE__ */ new Set([
+  "wrapper_candidate_invalid",
+  "wrapper_candidate_claimed",
+  "wrapper_runtime_facts_invalid",
+  "sdk_environment_invalid",
+  "wrapper_platform_unsupported",
+  "wrapper_payload_invalid",
+  "wrapper_payload_map_invalid",
+  "wrapper_payload_map_unbound",
+  "wrapper_action_source_invalid",
+  "wrapper_action_source_context_invalid",
+  "wrapper_action_source_commit_invalid",
+  "wrapper_action_source_tree_invalid",
+  "wrapper_action_source_local_invalid",
+  "wrapper_action_source_blob_mismatch",
+  "wrapper_action_source_metadata_rate_limited",
+  "wrapper_action_source_metadata_unavailable",
+  "wrapper_action_source_metadata_refused",
+  "wrapper_action_source_metadata_invalid",
+  "wrapper_action_source_metadata_transport_failed",
+  "wrapper_payload_cancelled",
+  "wrapper_release_payload_invalid",
+  "wrapper_release_read_token_invalid",
+  "wrapper_managed_tree_invalid",
+  "wrapper_managed_scratch_creation_failed",
+  "wrapper_managed_scratch_cleanup_failed",
+  "wrapper_managed_runtime_prerequisite"
+]);
+function preparationCode(error2) {
+  try {
+    if (error2 !== null && typeof error2 === "object") {
+      const message = Object.getOwnPropertyDescriptor(error2, "message")?.value;
+      if (typeof message === "string" && preparationCodes.has(message)) return message;
+    }
+  } catch {
+  }
+  return "unclassified";
+}
+
 // src/action-wrapper/artifact-bridge/upload-staging.ts
-import { constants as constants5 } from "node:fs";
-import { open as open6, realpath as realpath5, mkdtemp as mkdtemp4, rm as rm4 } from "node:fs/promises";
+import { constants as constants7 } from "node:fs";
+import { open as open7, realpath as realpath5, mkdtemp as mkdtemp4, rm as rm5 } from "node:fs/promises";
 import { createHash as createHash5 } from "node:crypto";
 import path6 from "node:path";
 
@@ -20694,9 +21263,9 @@ var UploadStaging = class _UploadStaging {
     if (process.platform !== "linux" || !path6.isAbsolute(configuredRoot)) invalid2();
     const canonical = await realpath5(configuredRoot);
     if (canonical !== configuredRoot) invalid2();
-    const root = await open6(
+    const root = await open7(
       canonical,
-      constants5.O_RDONLY | constants5.O_DIRECTORY | constants5.O_NOFOLLOW
+      constants7.O_RDONLY | constants7.O_DIRECTORY | constants7.O_NOFOLLOW
     );
     try {
       const stat2 = await root.stat();
@@ -20720,32 +21289,32 @@ var UploadStaging = class _UploadStaging {
       let directory = this.root;
       const segments = relative.split("/");
       for (const segment of segments.slice(0, -1)) {
-        const next = await open6(
+        const next = await open7(
           `/proc/self/fd/${directory.fd}/${segment}`,
-          constants5.O_RDONLY | constants5.O_DIRECTORY | constants5.O_NOFOLLOW
+          constants7.O_RDONLY | constants7.O_DIRECTORY | constants7.O_NOFOLLOW
         );
         handles.push(next);
         if (!privateSourceDirectory(await next.stat())) invalid2();
         directory = next;
       }
-      const source = await open6(
+      const source = await open7(
         `/proc/self/fd/${directory.fd}/${segments.at(-1)}`,
-        constants5.O_RDONLY | constants5.O_NOFOLLOW | constants5.O_NONBLOCK
+        constants7.O_RDONLY | constants7.O_NOFOLLOW | constants7.O_NONBLOCK
       );
       handles.push(source);
       const before = await source.stat();
       if (!privateFile(before) || before.size !== expectedSize) invalid2();
       operation = await mkdtemp4(`/proc/self/fd/${this.root.fd}/sdk-`);
-      const operationHandle = await open6(
+      const operationHandle = await open7(
         operation,
-        constants5.O_RDONLY | constants5.O_DIRECTORY | constants5.O_NOFOLLOW
+        constants7.O_RDONLY | constants7.O_DIRECTORY | constants7.O_NOFOLLOW
       );
       handles.push(operationHandle);
       operationIdentity = await operationHandle.stat();
       if (!privateDirectory(operationIdentity)) invalid2();
-      const destination = await open6(
+      const destination = await open7(
         `${operation}/artifact-envelope.json`,
-        constants5.O_RDWR | constants5.O_CREAT | constants5.O_EXCL | constants5.O_NOFOLLOW,
+        constants7.O_RDWR | constants7.O_CREAT | constants7.O_EXCL | constants7.O_NOFOLLOW,
         384
       );
       handles.push(destination);
@@ -20809,22 +21378,22 @@ var UploadStaging = class _UploadStaging {
         operationDirectory: canonicalOperation,
         cleanup: async () => {
           await this.assertRoot();
-          const check = await open6(
+          const check = await open7(
             ownedPath,
-            constants5.O_RDONLY | constants5.O_DIRECTORY | constants5.O_NOFOLLOW
+            constants7.O_RDONLY | constants7.O_DIRECTORY | constants7.O_NOFOLLOW
           );
           try {
             if (!identity2(await check.stat(), ownedIdentity)) invalid2();
-            const file = await open6(
+            const file = await open7(
               `/proc/self/fd/${check.fd}/artifact-envelope.json`,
-              constants5.O_RDONLY | constants5.O_NOFOLLOW
+              constants7.O_RDONLY | constants7.O_NOFOLLOW
             );
             try {
               if (!identity2(await file.stat(), fileIdentity)) invalid2();
             } finally {
               await file.close();
             }
-            await rm4(ownedPath, { recursive: true });
+            await rm5(ownedPath, { recursive: true });
           } finally {
             await check.close();
           }
@@ -20832,14 +21401,14 @@ var UploadStaging = class _UploadStaging {
       };
     } catch (error2) {
       if (operation && operationIdentity) {
-        const check = await open6(
+        const check = await open7(
           operation,
-          constants5.O_RDONLY | constants5.O_DIRECTORY | constants5.O_NOFOLLOW
+          constants7.O_RDONLY | constants7.O_DIRECTORY | constants7.O_NOFOLLOW
         ).catch(() => void 0);
         if (check) {
           try {
             if (identity2(await check.stat(), operationIdentity))
-              await rm4(operation, { recursive: true });
+              await rm5(operation, { recursive: true });
           } finally {
             await check.close();
           }
@@ -20854,9 +21423,9 @@ var UploadStaging = class _UploadStaging {
     await this.root.close();
   }
   async assertRoot() {
-    const current = await open6(
+    const current = await open7(
       this.canonicalRoot,
-      constants5.O_RDONLY | constants5.O_DIRECTORY | constants5.O_NOFOLLOW
+      constants7.O_RDONLY | constants7.O_DIRECTORY | constants7.O_NOFOLLOW
     );
     try {
       if (!privateDirectory(await current.stat()) || !identity2(await current.stat(), this.rootIdentity))
@@ -21240,7 +21809,7 @@ async function bounded(promise, milliseconds, fallback) {
 }
 
 // src/action-wrapper/launcher/upload-runtime.ts
-import { chmod as chmod3, lstat as lstat6, mkdir as mkdir3, mkdtemp as mkdtemp5, realpath as realpath6, rm as rm5 } from "node:fs/promises";
+import { chmod as chmod4, lstat as lstat7, mkdir as mkdir4, mkdtemp as mkdtemp5, realpath as realpath6, rm as rm6 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path7 from "node:path";
 
@@ -21309,7 +21878,7 @@ async function startUploadRuntime(input) {
     if (parent === reviewedWorkspace || parent.startsWith(reviewedWorkspace + path7.sep))
       fail("wrapper_bridge_invalid");
     for (let ancestor = parent; ; ancestor = path7.dirname(ancestor)) {
-      const storage2 = await lstat6(ancestor);
+      const storage2 = await lstat7(ancestor);
       if (!storage2.isDirectory() || storage2.uid !== 0 && storage2.uid !== process.getuid?.() || (storage2.mode & 18) !== 0 && !(storage2.uid === 0 && (storage2.mode & 512) !== 0))
         fail("wrapper_bridge_invalid");
       if (path7.dirname(ancestor) === ancestor) break;
@@ -21319,9 +21888,9 @@ async function startUploadRuntime(input) {
   const tempRoot = managedScratch?.tempRoot ?? await mkdtemp5(path7.join(parent, "apr-w1-"));
   const removeScratch = async () => {
     if (managedScratch) await managedScratch.cleanup();
-    else await rm5(tempRoot, { recursive: true, force: true });
+    else await rm6(tempRoot, { recursive: true, force: true });
   };
-  if (!managedScratch) await chmod3(tempRoot, 448);
+  if (!managedScratch) await chmod4(tempRoot, 448);
   const endpoint = path7.join(tempRoot, "bridge.sock");
   if (Buffer.byteLength(endpoint, "utf8") > SOCKET_PATH_LIMIT) {
     await removeScratch();
@@ -21329,8 +21898,8 @@ async function startUploadRuntime(input) {
   }
   const stagingRoot = path7.join(tempRoot, "artifact-staging");
   try {
-    await mkdir3(stagingRoot, { mode: 448 });
-    await chmod3(stagingRoot, 448);
+    await mkdir4(stagingRoot, { mode: 448 });
+    await chmod4(stagingRoot, 448);
   } catch {
     await removeScratch();
     fail("wrapper_bridge_invalid");
@@ -21364,7 +21933,7 @@ async function startUploadRuntime(input) {
   });
   try {
     await listen(server, endpoint);
-    await chmod3(endpoint, 384);
+    await chmod4(endpoint, 384);
   } catch {
     server.close();
     await removeScratch();
@@ -21540,8 +22109,8 @@ function repositoryName(value) {
 }
 
 // src/action-wrapper/launcher/runtime-candidate.ts
-import { constants as constants6 } from "node:fs";
-import { lstat as lstat7, open as open7, readdir } from "node:fs/promises";
+import { constants as constants8 } from "node:fs";
+import { lstat as lstat8, open as open8, readdir as readdir2 } from "node:fs/promises";
 import { createHash as createHash6 } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 function requireRuntime(value) {
@@ -21596,8 +22165,8 @@ async function verifyRuntimeCandidate(request) {
   const members = runtimeMembers(
     await readBoundedFile(request.archivePath, PINNED_MANAGED_RUNTIME.archiveBytes)
   );
-  const flags = constants6.O_RDONLY | constants6.O_NOFOLLOW | constants6.O_NONBLOCK;
-  const root = await open7(request.root, flags | constants6.O_DIRECTORY);
+  const flags = constants8.O_RDONLY | constants8.O_NOFOLLOW | constants8.O_NONBLOCK;
+  const root = await open8(request.root, flags | constants8.O_DIRECTORY);
   const seen = /* @__PURE__ */ new Set();
   const same = (a, b) => a.ino === b.ino && a.dev === b.dev && a.mode === b.mode && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
   async function visit(relative, handle) {
@@ -21610,17 +22179,17 @@ async function verifyRuntimeCandidate(request) {
       before.uid === process.getuid?.() && (before.mode & 18) === 0 && (expected.directory ? before.isDirectory() : before.isFile() && before.nlink === 1 && before.size === expected.size)
     );
     if (expected.directory) {
-      for (const child2 of await readdir(`/proc/self/fd/${handle.fd}`)) {
+      for (const child2 of await readdir2(`/proc/self/fd/${handle.fd}`)) {
         const named = `/proc/self/fd/${handle.fd}/${child2}`;
         const next = relative ? relative + "/" + child2 : child2;
         const member = members.get(next);
         requireRuntime(member);
-        const info = await lstat7(named);
-        const opened = await open7(named, flags | (member.directory ? constants6.O_DIRECTORY : 0));
+        const info = await lstat8(named);
+        const opened = await open8(named, flags | (member.directory ? constants8.O_DIRECTORY : 0));
         try {
           requireRuntime(same(info, await opened.stat()));
           await visit(next, opened);
-          requireRuntime(same(info, await lstat7(named)));
+          requireRuntime(same(info, await lstat8(named)));
         } finally {
           await opened.close();
         }
@@ -21647,10 +22216,10 @@ async function verifyRuntimeCandidate(request) {
     requireRuntime(same(before, await handle.stat()));
   }
   try {
-    const named = await lstat7(request.root);
+    const named = await lstat8(request.root);
     requireRuntime(same(named, await root.stat()));
     await visit("", root);
-    requireRuntime(seen.size === members.size && same(named, await lstat7(request.root)));
+    requireRuntime(seen.size === members.size && same(named, await lstat8(request.root)));
   } finally {
     await root.close();
   }
@@ -22904,498 +23473,6 @@ function renderStepSummary(completion) {
   return rendered;
 }
 
-// node_modules/@actions/core/lib/command.js
-import * as os from "os";
-
-// node_modules/@actions/core/lib/utils.js
-function toCommandValue(input) {
-  if (input === null || input === void 0) {
-    return "";
-  } else if (typeof input === "string" || input instanceof String) {
-    return input;
-  }
-  return JSON.stringify(input);
-}
-function toCommandProperties(annotationProperties) {
-  if (!Object.keys(annotationProperties).length) {
-    return {};
-  }
-  return {
-    title: annotationProperties.title,
-    file: annotationProperties.file,
-    line: annotationProperties.startLine,
-    endLine: annotationProperties.endLine,
-    col: annotationProperties.startColumn,
-    endColumn: annotationProperties.endColumn
-  };
-}
-
-// node_modules/@actions/core/lib/command.js
-function issueCommand(command, properties, message) {
-  const cmd = new Command(command, properties, message);
-  process.stdout.write(cmd.toString() + os.EOL);
-}
-var CMD_STRING = "::";
-var Command = class {
-  constructor(command, properties, message) {
-    if (!command) {
-      command = "missing.command";
-    }
-    this.command = command;
-    this.properties = properties;
-    this.message = message;
-  }
-  toString() {
-    let cmdStr = CMD_STRING + this.command;
-    if (this.properties && Object.keys(this.properties).length > 0) {
-      cmdStr += " ";
-      let first = true;
-      for (const key in this.properties) {
-        if (this.properties.hasOwnProperty(key)) {
-          const val = this.properties[key];
-          if (val) {
-            if (first) {
-              first = false;
-            } else {
-              cmdStr += ",";
-            }
-            cmdStr += `${key}=${escapeProperty(val)}`;
-          }
-        }
-      }
-    }
-    cmdStr += `${CMD_STRING}${escapeData(this.message)}`;
-    return cmdStr;
-  }
-};
-function escapeData(s) {
-  return toCommandValue(s).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
-}
-function escapeProperty(s) {
-  return toCommandValue(s).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A").replace(/:/g, "%3A").replace(/,/g, "%2C");
-}
-
-// node_modules/@actions/core/lib/file-command.js
-import * as crypto from "crypto";
-import * as fs from "fs";
-import * as os2 from "os";
-function issueFileCommand(command, message) {
-  const filePath = process.env[`GITHUB_${command}`];
-  if (!filePath) {
-    throw new Error(`Unable to find environment variable for file command ${command}`);
-  }
-  if (!fs.existsSync(filePath)) {
-    throw new Error(`Missing file at path: ${filePath}`);
-  }
-  fs.appendFileSync(filePath, `${toCommandValue(message)}${os2.EOL}`, {
-    encoding: "utf8"
-  });
-}
-function prepareKeyValueMessage(key, value) {
-  const delimiter = `ghadelimiter_${crypto.randomUUID()}`;
-  const convertedValue = toCommandValue(value);
-  if (key.includes(delimiter)) {
-    throw new Error(`Unexpected input: name should not contain the delimiter "${delimiter}"`);
-  }
-  if (convertedValue.includes(delimiter)) {
-    throw new Error(`Unexpected input: value should not contain the delimiter "${delimiter}"`);
-  }
-  return `${key}<<${delimiter}${os2.EOL}${convertedValue}${os2.EOL}${delimiter}`;
-}
-
-// node_modules/@actions/core/lib/core.js
-import * as os4 from "os";
-
-// node_modules/@actions/http-client/lib/index.js
-var tunnel = __toESM(require_tunnel2(), 1);
-var import_undici = __toESM(require_undici(), 1);
-var HttpCodes;
-(function(HttpCodes2) {
-  HttpCodes2[HttpCodes2["OK"] = 200] = "OK";
-  HttpCodes2[HttpCodes2["MultipleChoices"] = 300] = "MultipleChoices";
-  HttpCodes2[HttpCodes2["MovedPermanently"] = 301] = "MovedPermanently";
-  HttpCodes2[HttpCodes2["ResourceMoved"] = 302] = "ResourceMoved";
-  HttpCodes2[HttpCodes2["SeeOther"] = 303] = "SeeOther";
-  HttpCodes2[HttpCodes2["NotModified"] = 304] = "NotModified";
-  HttpCodes2[HttpCodes2["UseProxy"] = 305] = "UseProxy";
-  HttpCodes2[HttpCodes2["SwitchProxy"] = 306] = "SwitchProxy";
-  HttpCodes2[HttpCodes2["TemporaryRedirect"] = 307] = "TemporaryRedirect";
-  HttpCodes2[HttpCodes2["PermanentRedirect"] = 308] = "PermanentRedirect";
-  HttpCodes2[HttpCodes2["BadRequest"] = 400] = "BadRequest";
-  HttpCodes2[HttpCodes2["Unauthorized"] = 401] = "Unauthorized";
-  HttpCodes2[HttpCodes2["PaymentRequired"] = 402] = "PaymentRequired";
-  HttpCodes2[HttpCodes2["Forbidden"] = 403] = "Forbidden";
-  HttpCodes2[HttpCodes2["NotFound"] = 404] = "NotFound";
-  HttpCodes2[HttpCodes2["MethodNotAllowed"] = 405] = "MethodNotAllowed";
-  HttpCodes2[HttpCodes2["NotAcceptable"] = 406] = "NotAcceptable";
-  HttpCodes2[HttpCodes2["ProxyAuthenticationRequired"] = 407] = "ProxyAuthenticationRequired";
-  HttpCodes2[HttpCodes2["RequestTimeout"] = 408] = "RequestTimeout";
-  HttpCodes2[HttpCodes2["Conflict"] = 409] = "Conflict";
-  HttpCodes2[HttpCodes2["Gone"] = 410] = "Gone";
-  HttpCodes2[HttpCodes2["TooManyRequests"] = 429] = "TooManyRequests";
-  HttpCodes2[HttpCodes2["InternalServerError"] = 500] = "InternalServerError";
-  HttpCodes2[HttpCodes2["NotImplemented"] = 501] = "NotImplemented";
-  HttpCodes2[HttpCodes2["BadGateway"] = 502] = "BadGateway";
-  HttpCodes2[HttpCodes2["ServiceUnavailable"] = 503] = "ServiceUnavailable";
-  HttpCodes2[HttpCodes2["GatewayTimeout"] = 504] = "GatewayTimeout";
-})(HttpCodes || (HttpCodes = {}));
-var Headers;
-(function(Headers2) {
-  Headers2["Accept"] = "accept";
-  Headers2["ContentType"] = "content-type";
-})(Headers || (Headers = {}));
-var MediaTypes;
-(function(MediaTypes2) {
-  MediaTypes2["ApplicationJson"] = "application/json";
-})(MediaTypes || (MediaTypes = {}));
-var HttpRedirectCodes = [
-  HttpCodes.MovedPermanently,
-  HttpCodes.ResourceMoved,
-  HttpCodes.SeeOther,
-  HttpCodes.TemporaryRedirect,
-  HttpCodes.PermanentRedirect
-];
-var HttpResponseRetryCodes = [
-  HttpCodes.BadGateway,
-  HttpCodes.ServiceUnavailable,
-  HttpCodes.GatewayTimeout
-];
-
-// node_modules/@actions/core/lib/summary.js
-import { EOL as EOL3 } from "os";
-import { constants as constants7, promises } from "fs";
-var __awaiter = function(thisArg, _arguments, P, generator) {
-  function adopt(value) {
-    return value instanceof P ? value : new P(function(resolve) {
-      resolve(value);
-    });
-  }
-  return new (P || (P = Promise))(function(resolve, reject) {
-    function fulfilled(value) {
-      try {
-        step(generator.next(value));
-      } catch (e) {
-        reject(e);
-      }
-    }
-    function rejected(value) {
-      try {
-        step(generator["throw"](value));
-      } catch (e) {
-        reject(e);
-      }
-    }
-    function step(result) {
-      result.done ? resolve(result.value) : adopt(result.value).then(fulfilled, rejected);
-    }
-    step((generator = generator.apply(thisArg, _arguments || [])).next());
-  });
-};
-var { access, appendFile, writeFile: writeFile2 } = promises;
-var SUMMARY_ENV_VAR = "GITHUB_STEP_SUMMARY";
-var Summary = class {
-  constructor() {
-    this._buffer = "";
-  }
-  /**
-   * Finds the summary file path from the environment, rejects if env var is not found or file does not exist
-   * Also checks r/w permissions.
-   *
-   * @returns step summary file path
-   */
-  filePath() {
-    return __awaiter(this, void 0, void 0, function* () {
-      if (this._filePath) {
-        return this._filePath;
-      }
-      const pathFromEnv = process.env[SUMMARY_ENV_VAR];
-      if (!pathFromEnv) {
-        throw new Error(`Unable to find environment variable for $${SUMMARY_ENV_VAR}. Check if your runtime environment supports job summaries.`);
-      }
-      try {
-        yield access(pathFromEnv, constants7.R_OK | constants7.W_OK);
-      } catch (_a) {
-        throw new Error(`Unable to access summary file: '${pathFromEnv}'. Check if the file has correct read/write permissions.`);
-      }
-      this._filePath = pathFromEnv;
-      return this._filePath;
-    });
-  }
-  /**
-   * Wraps content in an HTML tag, adding any HTML attributes
-   *
-   * @param {string} tag HTML tag to wrap
-   * @param {string | null} content content within the tag
-   * @param {[attribute: string]: string} attrs key-value list of HTML attributes to add
-   *
-   * @returns {string} content wrapped in HTML element
-   */
-  wrap(tag, content, attrs = {}) {
-    const htmlAttrs = Object.entries(attrs).map(([key, value]) => ` ${key}="${value}"`).join("");
-    if (!content) {
-      return `<${tag}${htmlAttrs}>`;
-    }
-    return `<${tag}${htmlAttrs}>${content}</${tag}>`;
-  }
-  /**
-   * Writes text in the buffer to the summary buffer file and empties buffer. Will append by default.
-   *
-   * @param {SummaryWriteOptions} [options] (optional) options for write operation
-   *
-   * @returns {Promise<Summary>} summary instance
-   */
-  write(options) {
-    return __awaiter(this, void 0, void 0, function* () {
-      const overwrite = !!(options === null || options === void 0 ? void 0 : options.overwrite);
-      const filePath = yield this.filePath();
-      const writeFunc = overwrite ? writeFile2 : appendFile;
-      yield writeFunc(filePath, this._buffer, { encoding: "utf8" });
-      return this.emptyBuffer();
-    });
-  }
-  /**
-   * Clears the summary buffer and wipes the summary file
-   *
-   * @returns {Summary} summary instance
-   */
-  clear() {
-    return __awaiter(this, void 0, void 0, function* () {
-      return this.emptyBuffer().write({ overwrite: true });
-    });
-  }
-  /**
-   * Returns the current summary buffer as a string
-   *
-   * @returns {string} string of summary buffer
-   */
-  stringify() {
-    return this._buffer;
-  }
-  /**
-   * If the summary buffer is empty
-   *
-   * @returns {boolen} true if the buffer is empty
-   */
-  isEmptyBuffer() {
-    return this._buffer.length === 0;
-  }
-  /**
-   * Resets the summary buffer without writing to summary file
-   *
-   * @returns {Summary} summary instance
-   */
-  emptyBuffer() {
-    this._buffer = "";
-    return this;
-  }
-  /**
-   * Adds raw text to the summary buffer
-   *
-   * @param {string} text content to add
-   * @param {boolean} [addEOL=false] (optional) append an EOL to the raw text (default: false)
-   *
-   * @returns {Summary} summary instance
-   */
-  addRaw(text, addEOL = false) {
-    this._buffer += text;
-    return addEOL ? this.addEOL() : this;
-  }
-  /**
-   * Adds the operating system-specific end-of-line marker to the buffer
-   *
-   * @returns {Summary} summary instance
-   */
-  addEOL() {
-    return this.addRaw(EOL3);
-  }
-  /**
-   * Adds an HTML codeblock to the summary buffer
-   *
-   * @param {string} code content to render within fenced code block
-   * @param {string} lang (optional) language to syntax highlight code
-   *
-   * @returns {Summary} summary instance
-   */
-  addCodeBlock(code, lang) {
-    const attrs = Object.assign({}, lang && { lang });
-    const element = this.wrap("pre", this.wrap("code", code), attrs);
-    return this.addRaw(element).addEOL();
-  }
-  /**
-   * Adds an HTML list to the summary buffer
-   *
-   * @param {string[]} items list of items to render
-   * @param {boolean} [ordered=false] (optional) if the rendered list should be ordered or not (default: false)
-   *
-   * @returns {Summary} summary instance
-   */
-  addList(items, ordered = false) {
-    const tag = ordered ? "ol" : "ul";
-    const listItems = items.map((item) => this.wrap("li", item)).join("");
-    const element = this.wrap(tag, listItems);
-    return this.addRaw(element).addEOL();
-  }
-  /**
-   * Adds an HTML table to the summary buffer
-   *
-   * @param {SummaryTableCell[]} rows table rows
-   *
-   * @returns {Summary} summary instance
-   */
-  addTable(rows) {
-    const tableBody = rows.map((row) => {
-      const cells = row.map((cell) => {
-        if (typeof cell === "string") {
-          return this.wrap("td", cell);
-        }
-        const { header, data, colspan, rowspan } = cell;
-        const tag = header ? "th" : "td";
-        const attrs = Object.assign(Object.assign({}, colspan && { colspan }), rowspan && { rowspan });
-        return this.wrap(tag, data, attrs);
-      }).join("");
-      return this.wrap("tr", cells);
-    }).join("");
-    const element = this.wrap("table", tableBody);
-    return this.addRaw(element).addEOL();
-  }
-  /**
-   * Adds a collapsable HTML details element to the summary buffer
-   *
-   * @param {string} label text for the closed state
-   * @param {string} content collapsable content
-   *
-   * @returns {Summary} summary instance
-   */
-  addDetails(label, content) {
-    const element = this.wrap("details", this.wrap("summary", label) + content);
-    return this.addRaw(element).addEOL();
-  }
-  /**
-   * Adds an HTML image tag to the summary buffer
-   *
-   * @param {string} src path to the image you to embed
-   * @param {string} alt text description of the image
-   * @param {SummaryImageOptions} options (optional) addition image attributes
-   *
-   * @returns {Summary} summary instance
-   */
-  addImage(src, alt, options) {
-    const { width, height } = options || {};
-    const attrs = Object.assign(Object.assign({}, width && { width }), height && { height });
-    const element = this.wrap("img", null, Object.assign({ src, alt }, attrs));
-    return this.addRaw(element).addEOL();
-  }
-  /**
-   * Adds an HTML section heading element
-   *
-   * @param {string} text heading text
-   * @param {number | string} [level=1] (optional) the heading level, default: 1
-   *
-   * @returns {Summary} summary instance
-   */
-  addHeading(text, level) {
-    const tag = `h${level}`;
-    const allowedTag = ["h1", "h2", "h3", "h4", "h5", "h6"].includes(tag) ? tag : "h1";
-    const element = this.wrap(allowedTag, text);
-    return this.addRaw(element).addEOL();
-  }
-  /**
-   * Adds an HTML thematic break (<hr>) to the summary buffer
-   *
-   * @returns {Summary} summary instance
-   */
-  addSeparator() {
-    const element = this.wrap("hr", null);
-    return this.addRaw(element).addEOL();
-  }
-  /**
-   * Adds an HTML line break (<br>) to the summary buffer
-   *
-   * @returns {Summary} summary instance
-   */
-  addBreak() {
-    const element = this.wrap("br", null);
-    return this.addRaw(element).addEOL();
-  }
-  /**
-   * Adds an HTML blockquote to the summary buffer
-   *
-   * @param {string} text quote text
-   * @param {string} cite (optional) citation url
-   *
-   * @returns {Summary} summary instance
-   */
-  addQuote(text, cite) {
-    const attrs = Object.assign({}, cite && { cite });
-    const element = this.wrap("blockquote", text, attrs);
-    return this.addRaw(element).addEOL();
-  }
-  /**
-   * Adds an HTML anchor tag to the summary buffer
-   *
-   * @param {string} text link text/content
-   * @param {string} href hyperlink
-   *
-   * @returns {Summary} summary instance
-   */
-  addLink(text, href) {
-    const element = this.wrap("a", text, { href });
-    return this.addRaw(element).addEOL();
-  }
-};
-var _summary = new Summary();
-var summary = _summary;
-
-// node_modules/@actions/core/lib/platform.js
-import os3 from "os";
-
-// node_modules/@actions/io/lib/io-util.js
-import * as fs2 from "fs";
-var { chmod: chmod4, copyFile, lstat: lstat8, mkdir: mkdir4, open: open8, readdir: readdir2, rename, rm: rm6, rmdir, stat, symlink, unlink } = fs2.promises;
-var IS_WINDOWS = process.platform === "win32";
-var READONLY = fs2.constants.O_RDONLY;
-
-// node_modules/@actions/exec/lib/toolrunner.js
-var IS_WINDOWS2 = process.platform === "win32";
-
-// node_modules/@actions/core/lib/platform.js
-var platform = os3.platform();
-var arch = os3.arch();
-
-// node_modules/@actions/core/lib/core.js
-var ExitCode;
-(function(ExitCode2) {
-  ExitCode2[ExitCode2["Success"] = 0] = "Success";
-  ExitCode2[ExitCode2["Failure"] = 1] = "Failure";
-})(ExitCode || (ExitCode = {}));
-function setSecret(secret) {
-  issueCommand("add-mask", {}, secret);
-}
-function getInput(name, options) {
-  const val = process.env[`INPUT_${name.replace(/ /g, "_").toUpperCase()}`] || "";
-  if (options && options.required && !val) {
-    throw new Error(`Input required and not supplied: ${name}`);
-  }
-  if (options && options.trimWhitespace === false) {
-    return val;
-  }
-  return val.trim();
-}
-function setOutput(name, value) {
-  const filePath = process.env["GITHUB_OUTPUT"] || "";
-  if (filePath) {
-    return issueFileCommand("OUTPUT", prepareKeyValueMessage(name, value));
-  }
-  process.stdout.write(os4.EOL);
-  issueCommand("set-output", { name }, toCommandValue(value));
-}
-function error(message, properties = {}) {
-  issueCommand("error", toCommandProperties(properties), message instanceof Error ? message.toString() : message);
-}
-function warning(message, properties = {}) {
-  issueCommand("warning", toCommandProperties(properties), message instanceof Error ? message.toString() : message);
-}
-
 // src/action-wrapper/presentation/toolkit.ts
 function createActionsToolkit() {
   return {
@@ -23467,9 +23544,12 @@ async function runManagedActionWrapperWithSeams(seams) {
 async function runProductionActionWrapper(actionRootUrl, wrapperBuildDiscriminator) {
   const termination = createTerminationSignal();
   let retainedResources;
+  const toolkit = createActionsToolkit();
+  const releaseReadEnvironment = { APR_RELEASE_READ_TOKEN: process.env.APR_RELEASE_READ_TOKEN };
+  delete process.env.APR_RELEASE_READ_TOKEN;
   try {
     return await runManagedActionWrapperWithSeams({
-      toolkit: createActionsToolkit(),
+      toolkit,
       platform: process.platform,
       signal: termination.signal,
       runtimeFacts: readProductionRuntimeFacts,
@@ -23481,19 +23561,32 @@ async function runProductionActionWrapper(actionRootUrl, wrapperBuildDiscriminat
       createArtifactExecutor: createProductionArtifactExecutor,
       fatalExit: (code) => process.exit(code),
       acquirePayload: async () => {
-        sdkEnvironment(process.env);
-        return acquireActionCandidate(
-          {
-            actionRoot: fileURLToPath(actionRootUrl),
-            build: wrapperBuildDiscriminator,
-            runId: required(process.env.GITHUB_RUN_ID),
-            runAttempt: required(process.env.GITHUB_RUN_ATTEMPT),
-            runnerTemp: required(process.env.RUNNER_TEMP),
-            workspace: required(process.env.GITHUB_WORKSPACE),
-            signal: AbortSignal.any([termination.signal, AbortSignal.timeout(6e4)])
-          },
-          required(process.env.APR_PREPARED_CANDIDATE)
-        );
+        let stage = "sdk_environment";
+        try {
+          sdkEnvironment(process.env);
+          stage = "candidate_admission";
+          return await acquireActionCandidate(
+            {
+              actionRoot: fileURLToPath(actionRootUrl),
+              build: wrapperBuildDiscriminator,
+              runId: required(process.env.GITHUB_RUN_ID),
+              runAttempt: required(process.env.GITHUB_RUN_ATTEMPT),
+              runnerTemp: required(process.env.RUNNER_TEMP),
+              workspace: required(process.env.GITHUB_WORKSPACE),
+              releaseReadToken: takeReleaseReadToken(releaseReadEnvironment),
+              signal: AbortSignal.any([termination.signal, AbortSignal.timeout(6e4)])
+            },
+            required(process.env.APR_PREPARED_CANDIDATE)
+          );
+        } catch (error2) {
+          try {
+            toolkit.error(
+              "APR_LAUNCH_DIAGNOSTIC " + JSON.stringify({ version: 1, stage, code: preparationCode(error2) })
+            );
+          } catch {
+          }
+          throw error2;
+        }
       }
     });
   } finally {
@@ -23854,4 +23947,4 @@ void runProductionActionWrapper(new URL("../../", import.meta.url), WRAPPER_BUIL
     process.exitCode = 1;
   }
 );
-// Action source inventory sha256: 25ad394c33947fed5f7ee323af7ad3696a4af4455c4033f5593e4b48b759591e
+// Action source inventory sha256: b68ededf7f54dbaed142d030804f6d1a36fa8b4ff59835a5f980d966f6511394

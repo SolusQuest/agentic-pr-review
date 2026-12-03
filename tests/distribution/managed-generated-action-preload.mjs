@@ -6,6 +6,8 @@ import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 
+delete process.env.APR_RELEASE_READ_TOKEN;
+
 const config = JSON.parse(fs.readFileSync(process.env.APR_D4_FIXTURE_CONFIG, 'utf8'));
 const append = fs.appendFileSync.bind(fs);
 const log = (value) => append(config.audit, JSON.stringify(value) + '\n');

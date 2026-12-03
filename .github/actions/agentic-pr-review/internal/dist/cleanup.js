@@ -403,6 +403,7 @@ async function cleanupActionCandidate(encoded, runnerTemp, workspace) {
 
 // src/action-wrapper/composite-cleanup.ts
 async function runCompositePreparationCleanup() {
+  delete process.env.APR_RELEASE_READ_TOKEN;
   try {
     const candidate = process.env["STATE_apr-candidate"];
     if (candidate) {
@@ -423,4 +424,4 @@ void runCompositePreparationCleanup().then((code) => {
 }, () => {
   process.exitCode = 1;
 });
-// Action source inventory sha256: 114223bfcdf4d1ea4cb08bf070acc79eedfa726b4c4f9970b5ea5b1c665ff1b0
+// Action source inventory sha256: 7938da792b70c718319aa872d210f8ab46dfc5912847e511fd43554d73091b11

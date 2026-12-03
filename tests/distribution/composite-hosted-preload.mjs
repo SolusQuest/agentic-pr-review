@@ -15,6 +15,8 @@ import {
 function requireProof(value) {
   if (!value) throw new Error('composite_hosted_proof_context_invalid');
 }
+delete process.env.APR_RELEASE_READ_TOKEN;
+
 const config = JSON.parse(fs.readFileSync(process.env.APR_A1_COMPOSITE_CONFIG, 'utf8'));
 const name = process.env.APR_A1_CASE;
 const boundPair = typeof config.pairSha256 === 'string';
