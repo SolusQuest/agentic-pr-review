@@ -2,6 +2,7 @@ using System.Text;
 using AgenticPrReview.Runtime.ActionHost.Contracts;
 using AgenticPrReview.Runtime.ActionHost.Serialization;
 using AgenticPrReview.Runtime.Host.State;
+using AgenticPrReview.Runtime.Host.State.Transactions;
 
 namespace AgenticPrReview.Runtime.Tests.Host.Action.Contracts;
 
@@ -51,6 +52,48 @@ public sealed class ActionHostStateDiagnosticProjectionTests
         var stateLine = $"State diagnostic: stage={(StateConflictStage)stage};reason=Conflict\n";
         Assert.Equal(plain.Summary + stateLine +
             (label is null ? "" : $"State diagnostic substage: {label}\n"), diagnosed.Summary);
+    }
+
+    [Theory]
+    [InlineData((int)StateReconciliationStage.UploadNotCommitted, "CleanupMarkerUploadNotCommitted")]
+    [InlineData((int)StateReconciliationStage.AnchorListDuplicate, "CleanupMarkerListDuplicate")]
+    [InlineData((int)StateReconciliationStage.AnchorListDuplicateDescriptorMissing, "CleanupMarkerListDuplicateDescriptorMissing")]
+    [InlineData((int)StateReconciliationStage.AnchorListDuplicateDescriptorChanged, "CleanupMarkerListDuplicateDescriptorChanged")]
+    [InlineData((int)StateReconciliationStage.AnchorListDuplicateRepeatedAfterRefresh, "CleanupMarkerListDuplicateRepeatedAfterRefresh")]
+    [InlineData((int)StateReconciliationStage.AnchorListConflict, "CleanupMarkerListConflict")]
+    [InlineData((int)StateReconciliationStage.AnchorMetadataConflict, "CleanupMarkerMetadataConflict")]
+    [InlineData((int)StateReconciliationStage.AnchorDownloadConflict, "CleanupMarkerDownloadConflict")]
+    [InlineData((int)StateReconciliationStage.AnchorInventoryOverflow, "CleanupMarkerInventoryOverflow")]
+    [InlineData((int)StateReconciliationStage.AnchorMultipleExactMatches, "CleanupMarkerMultipleExactMatches")]
+    [InlineData((int)StateReconciliationStage.AcceptanceExactHead, null)]
+    public void CleanupMarkerConflictKeepsOriginalDiagnosticAndProjectsOnlyTheObservedSubstage(int substage, string? label)
+    {
+        var trace = new StateConflictTrace();
+        trace.RecordReadback(StateConflictStage.IntentCleanupPersistence, RetainedStateTransactionCodes.Conflict,
+            substage == (int)StateReconciliationStage.UploadNotCommitted
+                ? StateReconciliationTerminal.NotCommitted : StateReconciliationTerminal.Conflict,
+            (StateReconciliationStage)substage);
+        var completion = CreateFailure(ActionHostStatus.StateConflict);
+        Assert.True(ActionHostJsonCodec.TryWriteCompletion(completion, out var plainBytes));
+        Assert.True(ActionHostJsonCodec.TryWriteCompletion(completion, out var bytes, trace));
+        var plain = FinalProjectionAssertions.Read(plainBytes);
+        var diagnosed = FinalProjectionAssertions.Read(bytes);
+        Assert.Equal(plain.Outputs, diagnosed.Outputs);
+        Assert.Equal(plain.ProcessExitCode, diagnosed.ProcessExitCode);
+        Assert.Equal(plain.Summary + "State diagnostic: stage=IntentCleanupPersistence;reason=Conflict\n" +
+            (label is null ? "" : $"State diagnostic substage: {label}\n"), diagnosed.Summary);
+    }
+
+    [Fact]
+    public void CleanupMarkerPersistentCountSkewUsesTheExistingCensusReason()
+    {
+        var trace = new StateConflictTrace();
+        trace.RecordReadback(StateConflictStage.IntentCleanupPersistence, RetainedStateTransactionCodes.Conflict,
+            StateReconciliationTerminal.CensusUnstable, StateReconciliationStage.AnchorListDuplicate);
+        Assert.True(ActionHostJsonCodec.TryWriteCompletion(CreateFailure(ActionHostStatus.StateConflict), out var bytes, trace));
+        var summary = FinalProjectionAssertions.Read(bytes).Summary;
+        Assert.EndsWith("State diagnostic: stage=IntentCleanupPersistence;reason=CensusIncomplete\n", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("State diagnostic substage:", summary, StringComparison.Ordinal);
     }
 
     [Fact]

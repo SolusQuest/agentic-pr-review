@@ -123,6 +123,17 @@ internal enum StateReconciliationStage
     AnchorDownloadConflict,
     AnchorInventoryOverflow,
     AnchorMultipleExactMatches,
+    UploadNotCommitted,
+    CleanupMarkerUploadNotCommitted,
+    CleanupMarkerListDuplicate,
+    CleanupMarkerListDuplicateDescriptorMissing,
+    CleanupMarkerListDuplicateDescriptorChanged,
+    CleanupMarkerListDuplicateRepeatedAfterRefresh,
+    CleanupMarkerListConflict,
+    CleanupMarkerMetadataConflict,
+    CleanupMarkerDownloadConflict,
+    CleanupMarkerInventoryOverflow,
+    CleanupMarkerMultipleExactMatches,
 }
 
 internal enum StateReconciliationDetail
@@ -264,6 +275,22 @@ internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
         else if (terminal == StateReconciliationTerminal.Incomplete)
             Record(stage, StateConflictReason.Incomplete);
         else
-            RecordCode(stage, code, substage);
+            RecordCode(stage, code, stage == StateConflictStage.IntentCleanupPersistence
+                ? CleanupMarkerSubstage(substage) : substage);
     }
+
+    private static StateReconciliationStage CleanupMarkerSubstage(StateReconciliationStage substage) => substage switch
+    {
+        StateReconciliationStage.UploadNotCommitted => StateReconciliationStage.CleanupMarkerUploadNotCommitted,
+        StateReconciliationStage.AnchorListDuplicate => StateReconciliationStage.CleanupMarkerListDuplicate,
+        StateReconciliationStage.AnchorListDuplicateDescriptorMissing => StateReconciliationStage.CleanupMarkerListDuplicateDescriptorMissing,
+        StateReconciliationStage.AnchorListDuplicateDescriptorChanged => StateReconciliationStage.CleanupMarkerListDuplicateDescriptorChanged,
+        StateReconciliationStage.AnchorListDuplicateRepeatedAfterRefresh => StateReconciliationStage.CleanupMarkerListDuplicateRepeatedAfterRefresh,
+        StateReconciliationStage.AnchorListConflict => StateReconciliationStage.CleanupMarkerListConflict,
+        StateReconciliationStage.AnchorMetadataConflict => StateReconciliationStage.CleanupMarkerMetadataConflict,
+        StateReconciliationStage.AnchorDownloadConflict => StateReconciliationStage.CleanupMarkerDownloadConflict,
+        StateReconciliationStage.AnchorInventoryOverflow => StateReconciliationStage.CleanupMarkerInventoryOverflow,
+        StateReconciliationStage.AnchorMultipleExactMatches => StateReconciliationStage.CleanupMarkerMultipleExactMatches,
+        _ => StateReconciliationStage.Unclassified,
+    };
 }
