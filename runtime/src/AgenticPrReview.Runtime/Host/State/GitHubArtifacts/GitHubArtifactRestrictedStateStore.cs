@@ -33,22 +33,29 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
         if (!OpaqueStoreValidation.IsValid(request)) return Task.FromResult(OpaqueStoreListResult.Fail(OpaqueStoreFailure.Invalid));
         return ReadAsync(async operation =>
         {
-            // Keep both passes within the original page-request allowance.
+            // Keep every pass within the original page-request allowance.
             var pagesRemaining = 11;
             try
             {
-                var (result, pageOverlap) = await ReadCensusAsync(allowPageOverlap: true).ConfigureAwait(false);
+                var (result, repeats) = await ReadCensusAsync(checkRepeats: true).ConfigureAwait(false);
                 if (result is not null) return result;
 
-                // A page boundary can move while reading the census. Discard the
-                // entire observation, including cached pages, before one fresh read.
-                rest.InvalidateLists();
-                operation.CheckStart();
-                Incomplete(pagesRemaining > 0);
-                var (rescanned, _) = await ReadCensusAsync(allowPageOverlap: false).ConfigureAwait(false);
+                // A census with a count discrepancy or compatible duplicate cannot
+                // supply evidence. Each replacement restarts on page one.
+                var (rescanned, repeatedAgain) = await RestartCensusAsync(checkRepeats: repeats is not null)
+                    .ConfigureAwait(false);
                 if (rescanned is not null) return rescanned;
+                if (repeats is not null && repeatedAgain is not null)
+                {
+                    if (repeats.Any(first => repeatedAgain.TryGetValue(first.Key, out var later) && first.Value != later))
+                        return RefuseDuplicate(OpaqueStoreListDuplicateReason.DescriptorChanged);
+
+                    // Only two compatible duplicate observations permit the final pass.
+                    var (final, _) = await RestartCensusAsync(checkRepeats: false).ConfigureAwait(false);
+                    if (final is not null) return final;
+                }
                 rest.InvalidateLists();
-                return OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete) with { CountSkew = !pageOverlap };
+                return OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete) with { CountSkew = repeats is null };
             }
             catch
             {
@@ -56,11 +63,27 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
                 throw;
             }
 
-            async Task<(OpaqueStoreListResult? Result, bool PageOverlap)> ReadCensusAsync(bool allowPageOverlap)
+            OpaqueStoreListResult RefuseDuplicate(OpaqueStoreListDuplicateReason reason)
+            {
+                rest.InvalidateLists();
+                return OpaqueStoreListResult.Fail(OpaqueStoreFailure.Duplicate) with { DuplicateReason = reason };
+            }
+
+            Task<(OpaqueStoreListResult? Result, Dictionary<string, CensusDescriptor>? Repeats)>
+                RestartCensusAsync(bool checkRepeats)
+            {
+                rest.InvalidateLists();
+                operation.CheckStart();
+                Incomplete(pagesRemaining > 0);
+                return ReadCensusAsync(checkRepeats);
+            }
+
+            async Task<(OpaqueStoreListResult? Result, Dictionary<string, CensusDescriptor>? Repeats)>
+                ReadCensusAsync(bool checkRepeats)
             {
                 rest.Budget.RequireObservedAllocation(pagesRemaining);
                 int? expectedTotal = null;
-                var seen = new Dictionary<string, string?>(StringComparer.Ordinal);
+                var seen = new Dictionary<string, CensusDescriptor?>(StringComparer.Ordinal);
                 var result = ImmutableArray.CreateBuilder<OpaqueStoreObjectReference>();
                 for (var page = 1; pagesRemaining > 0; page++)
                 {
@@ -71,8 +94,7 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
                     var records = root.GetProperty("artifacts");
                     Incomplete(total is >= 0 and <= 1024);
                     Incomplete(records.ValueKind == JsonValueKind.Array && records.GetArrayLength() <= 100);
-                    var pageIds = new HashSet<string>(StringComparer.Ordinal);
-                    var pageOverlap = false;
+                    Dictionary<string, CensusDescriptor>? repeats = null;
                     foreach (var item in records.EnumerateArray())
                     {
                         var id = Id(item.GetProperty("id"));
@@ -81,29 +103,31 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
                         Incomplete(name != request.Name.Value &&
                             !(name!.StartsWith(ArtifactTransportFormat.Family(request.Name.Value), StringComparison.Ordinal) &&
                               !ArtifactTransportFormat.Member(request.Name.Value, name)));
-                        if (!pageIds.Add(id!))
-                            throw new ArtifactTransportException(OpaqueStoreFailure.Duplicate);
                         if (seen.TryGetValue(id!, out var priorDescriptor))
                         {
-                            if (!allowPageOverlap || priorDescriptor is null ||
-                                !StringComparer.Ordinal.Equals(priorDescriptor, CompleteCensusDescriptor(item)))
-                                throw new ArtifactTransportException(OpaqueStoreFailure.Duplicate);
-                            pageOverlap = true;
+                            if (priorDescriptor is not { } known || CompleteCensusDescriptor(item, name!) is not { } current)
+                                return (RefuseDuplicate(OpaqueStoreListDuplicateReason.DescriptorMissing), null);
+                            if (known != current)
+                                return (RefuseDuplicate(OpaqueStoreListDuplicateReason.DescriptorChanged), null);
+                            if (!checkRepeats)
+                                return (RefuseDuplicate(OpaqueStoreListDuplicateReason.RepeatedAfterRefresh), null);
+                            repeats ??= new(StringComparer.Ordinal);
+                            repeats.TryAdd(id!, known);
                             continue;
                         }
-                        seen.Add(id!, allowPageOverlap ? CompleteCensusDescriptor(item) : null);
+                        seen.Add(id!, CompleteCensusDescriptor(item, name!));
                         if (ArtifactTransportFormat.Member(request.Name.Value, name))
                             result.Add(new(request.Name, new(id!)));
                         Incomplete(seen.Count <= 1024 && result.Count <= request.MaximumObjects);
                     }
-                    if (pageOverlap)
-                        return (null, true);
                     if (expectedTotal is not null && expectedTotal != total || seen.Count > total)
-                        return (null, false);
+                        return (null, null);
+                    if (repeats is not null)
+                        return (null, repeats);
                     if (seen.Count == total)
                         return (new OpaqueStoreListResult(OpaqueStoreFailure.None,
-                            result.OrderBy(item => long.Parse(item.ObjectId.Value, CultureInfo.InvariantCulture)).ToImmutableArray(), true), false);
-                    if (records.GetArrayLength() < 100) return (null, false);
+                            result.OrderBy(item => long.Parse(item.ObjectId.Value, CultureInfo.InvariantCulture)).ToImmutableArray(), true), null);
+                    if (records.GetArrayLength() < 100) return (null, null);
                     expectedTotal = total;
                 }
                 throw new ArtifactTransportException(OpaqueStoreFailure.Incomplete);
@@ -111,9 +135,12 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
         }, OpaqueStoreListResult.Fail, cancellationToken);
     }
 
-    // Check the full descriptor used by PlatformAsync before an exact repeated row
-    // can justify a fresh census. Incomplete public rows remain usable once only.
-    private static string? CompleteCensusDescriptor(JsonElement item)
+    private readonly record struct CensusDescriptor(
+        string Name, long Size, string ArchiveDigest, string ProducingRun, DateTimeOffset Expiry, bool Expired);
+
+    // Compare the typed identity used by PlatformAsync independently of JSON encoding.
+    // Incomplete rows can be listed once but cannot justify a duplicate retry.
+    private static CensusDescriptor? CompleteCensusDescriptor(JsonElement item, string name)
     {
         if (!item.TryGetProperty("size_in_bytes", out var size) || size.ValueKind != JsonValueKind.Number ||
             !size.TryGetInt64(out var length) || length is <= 0 or > ArtifactBridgeLimits.MaximumArchiveBytes ||
@@ -126,11 +153,10 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
             !DateTimeOffset.TryParse(expiresAt, CultureInfo.InvariantCulture, DateTimeStyles.None, out var timestamp) ||
             timestamp.ToUnixTimeSeconds() is <= 0 or > RestrictedStateFormat.MaximumUnixSeconds ||
             !item.TryGetProperty("workflow_run", out var run) || run.ValueKind != JsonValueKind.Object ||
-            !run.TryGetProperty("id", out var producer) || Id(producer) is null)
+            !run.TryGetProperty("id", out var producer) || Id(producer) is not { } producingRun)
             return null;
 
-        var descriptor = item.GetRawText();
-        return descriptor.Length <= 4096 ? descriptor : null;
+        return new(name, length, archiveDigest, producingRun, timestamp, expired.GetBoolean());
     }
 
     public Task<OpaqueStoreMetadataResult> ReadMetadataAsync(OpaqueStoreMetadataRequest request, CancellationToken cancellationToken)

@@ -68,6 +68,9 @@ internal static partial class ActionHostJsonCodec
                     StateReconciliationStage.PublicationResultPersist or
                     StateReconciliationStage.PublicationResultCleanup) or
                 (StateConflictStage.IntentAnchorReadback, StateReconciliationStage.AnchorListDuplicate or
+                    StateReconciliationStage.AnchorListDuplicateDescriptorMissing or
+                    StateReconciliationStage.AnchorListDuplicateDescriptorChanged or
+                    StateReconciliationStage.AnchorListDuplicateRepeatedAfterRefresh or
                     StateReconciliationStage.AnchorListConflict or
                     StateReconciliationStage.AnchorMetadataConflict or
                     StateReconciliationStage.AnchorDownloadConflict or

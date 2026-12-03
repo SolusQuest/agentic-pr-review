@@ -67,6 +67,13 @@ internal enum OpaqueStoreMutationState
     OutcomeUnknown,
 }
 
+internal enum OpaqueStoreListDuplicateReason
+{
+    DescriptorMissing,
+    DescriptorChanged,
+    RepeatedAfterRefresh,
+}
+
 internal sealed record OpaqueStoreName(string Value);
 
 internal sealed record OpaqueStoreObjectId(string Value);
@@ -127,6 +134,7 @@ internal sealed record OpaqueStoreListResult(
     bool Complete)
 {
     internal bool CountSkew { get; init; }
+    internal OpaqueStoreListDuplicateReason? DuplicateReason { get; init; }
 
     internal bool Succeeded =>
         Failure == OpaqueStoreFailure.None &&
