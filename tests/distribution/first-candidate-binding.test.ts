@@ -13,24 +13,24 @@ const root = '.github/actions/agentic-pr-review';
 test('binds the independently approved original canonical map and payload identity', () => {
   const bytes = readFileSync(`${root}/payload-map.json`);
   expect(createHash('sha256').update(bytes).digest('hex')).toBe(
-    'f4bf594b272d8ab94a962313a60571edfbcaf161e969074e56c843e8b8b344fa',
+    'caf50dc5a07d7742f05547261dad60576b960da52d346a0ec45061e054169372',
   );
   const map = JSON.parse(bytes.toString());
   expect(bytes.toString()).toBe(canonicalJson(map));
   expect(map).toMatchObject({
     repository: 'SolusQuest/agentic-pr-review',
-    tag: 'payload-v0.2.0-internal.22',
+    tag: 'payload-v0.2.0-internal.23',
     builder: {
-      workflowCommit: 'd4bc1ca77d6203472136614d40531e31dba5a59e',
+      workflowCommit: '45a3aebf8ab15e3aa6da54c48dba0130d819c33e',
       workflowPath: '.github/workflows/release.yml',
     },
     payload: {
-      archiveName: 'agentic-pr-review-v0.2.0-internal.22-linux-x64-managed.tar.gz',
-      archiveSha256: 'eec0887464a38973bbcd2197b41704072a2f1b34d84fb189043618eab2f88db8',
-      archiveSize: 1942676,
+      archiveName: 'agentic-pr-review-v0.2.0-internal.23-linux-x64-managed.tar.gz',
+      archiveSha256: '7910a1118b613979f9e359cc4a28ff265be0d605e3cdbdb9584739fbe7b65b64',
+      archiveSize: 1943582,
       identity: {
-        sourceCommit: 'd4bc1ca77d6203472136614d40531e31dba5a59e',
-        releaseVersion: 'v0.2.0-internal.22',
+        sourceCommit: '45a3aebf8ab15e3aa6da54c48dba0130d819c33e',
+        releaseVersion: 'v0.2.0-internal.23',
       },
     },
   });
