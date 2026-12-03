@@ -71,6 +71,10 @@ test('reproduces current bundles and preserves the original publication byte com
     ).toBe(true);
     expect(original.equals(before), name).toBe(false);
   }
+  // The published metadata comparison stays historical. The current outer
+  // composite is checked separately by dist:check as its step environment evolves.
   for (const name of ['action.yml', 'internal/action.yml', 'internal/prepare/action.yml'])
+    expect(history(name, published)).toEqual(history(name));
+  for (const name of ['internal/action.yml', 'internal/prepare/action.yml'])
     expect(readFileSync(`${root}/${name}`)).toEqual(history(name));
 }, 15000);
