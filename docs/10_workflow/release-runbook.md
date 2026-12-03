@@ -455,10 +455,20 @@ response category. Credentials, exception text, and response bodies stay out
 of these diagnostics.
 
 Before claiming intent, the unauthenticated client reads the repository and
-the release census. The last GitHub REST rate-limit response must show enough
-remaining requests for the normal independent public proof and its bounded
-restarts. A denied read or insufficient capacity stops before intent upload.
-The observed allowance is shared and can change after preflight.
+the release census. Up to two shared retries of transient public reads fit
+within three minutes and the original deadline. A rate limit still requires
+the server's wait or reset time, or at least a minute without a usable hint.
+The last GitHub REST rate-limit response must show enough remaining requests
+for the normal independent public proof and its bounded restarts. Access
+denial, exhaustion of the read window, and insufficient capacity all stop
+before intent upload. The observed allowance is shared and can change after
+preflight.
+
+At each checkpoint, authenticated protection, ref, release and asset reads
+share two retries. Only a GET that fails before a response qualifies. The same process rechecks the complete affected check and its
+original deadline. HTTP refusals, invalid bytes and identity discrepancies
+still stop. The failure diagnostic identifies the check without exposing
+transport or response text.
 
 Public release readback can have a short visibility delay after exact
 authenticated publication. The public verification phase permits up to five

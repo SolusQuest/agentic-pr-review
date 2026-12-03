@@ -166,6 +166,153 @@ describe('P5 synthetic immutable promotion, original bytes and tag-last recovery
     30_000,
   );
 
+  test('anonymous preflight honors Retry-After before reserving production writes', async () => {
+    const x = await fixture();
+    const fetch = globalThis.fetch;
+    let attempts = 0;
+    vi.stubGlobal('fetch', async (url: string | URL, options?: RequestInit) => {
+      if (
+        x.state.writes.length === 0 &&
+        new URL(url).pathname.endsWith('/releases') &&
+        !new Headers(options?.headers).has('Authorization') &&
+        ++attempts === 1
+      ) {
+        return new Response(null, { status: 429, headers: { 'retry-after': '80' } });
+      }
+      return fetch(url, options);
+    });
+    const wait = vi.fn(async () => {
+      expect(x.state.writes).toHaveLength(0);
+    });
+    await expect(
+      promoteCandidate(x.input, { ...x.env }, { transport: x.transport, waitForPublicRead: wait }),
+    ).resolves.toHaveProperty('releaseId', '801');
+    expect(attempts).toBe(2);
+    expect(wait.mock.calls).toEqual([[80_000]]);
+    expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT', 'PATCH', 'POST']);
+  }, 30_000);
+
+  test('anonymous preflight does not restart a read after the retry window', async () => {
+    const x = await fixture();
+    const fetch = globalThis.fetch;
+    let attempts = 0;
+    vi.stubGlobal('fetch', async (url: string | URL, options?: RequestInit) => {
+      if (
+        new URL(url).pathname.endsWith('/releases') &&
+        !new Headers(options?.headers).has('Authorization')
+      ) {
+        attempts++;
+        return new Response(null, { status: 429, headers: { 'retry-after': '1' } });
+      }
+      return fetch(url, options);
+    });
+    const wait = vi.fn(async () => {
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 181_000);
+    });
+    const diagnostic = await promoteCandidate(
+      x.input,
+      { ...x.env },
+      { transport: x.transport, waitForPublicRead: wait },
+    ).then(() => 'unexpected success', promotionDiagnostic);
+    expect(diagnostic).toContain('code=promotion_public_rate_limited');
+    expect(attempts).toBe(1);
+    expect(wait.mock.calls).toEqual([[1000]]);
+    expect(x.state.writes).toHaveLength(0);
+  }, 30_000);
+
+  test.each(['protection', 'refs', 'release', 'assets'])(
+    'original fenced owner reobserves a transient authenticated %s GET failure without rewriting',
+    async (region) => {
+      const x = await fixture();
+      const fetch = globalThis.fetch;
+      const route = {
+        protection: '/rulesets/703',
+        refs: '/git/ref/tags/' + x.input.releaseVersion,
+        release: '/releases/801',
+        assets: '/releases/assets/' + x.staged.assets.at(-1).id,
+      }[region];
+      let attempts = 0;
+      vi.stubGlobal('fetch', async (url: string | URL, options?: RequestInit) => {
+        if (
+          x.state.writes.length === 1 &&
+          options?.method === 'GET' &&
+          new URL(url).pathname.endsWith(route!) &&
+          new Headers(options?.headers).has('Authorization') &&
+          ++attempts <= 2
+        ) {
+          throw new TypeError('PRIVATE-CANARY');
+        }
+        return fetch(url, options);
+      });
+      const wait = vi.fn(async () => {
+        expect(x.state.writes).toHaveLength(1);
+      });
+      await expect(
+        promoteCandidate(
+          x.input,
+          { ...x.env },
+          {
+            transport: x.transport,
+            waitForAuthenticatedRead: wait,
+          },
+        ),
+      ).resolves.toHaveProperty('releaseId', '801');
+      expect(attempts).toBe(3);
+      expect(wait.mock.calls).toEqual([[1000], [2000]]);
+      expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT', 'PATCH', 'POST']);
+    },
+    30_000,
+  );
+
+  test.each(['persistent transport', 'HTTP refusal', 'expired during wait'])(
+    'fenced %s leaves the exact draft unchanged with a fixed read-check diagnostic',
+    async (failure) => {
+      const x = await fixture();
+      const fetch = globalThis.fetch;
+      let attempts = 0;
+      vi.stubGlobal('fetch', async (url: string | URL, options?: RequestInit) => {
+        if (x.state.writes.length === 1 && new URL(url).pathname.endsWith('/rulesets/703')) {
+          attempts++;
+          if (failure === 'HTTP refusal') return new Response('PRIVATE-CANARY', { status: 503 });
+          throw new TypeError('PRIVATE-CANARY');
+        }
+        return fetch(url, options);
+      });
+      const wait = vi.fn(async () => {
+        if (failure === 'expired during wait')
+          vi.spyOn(Date, 'now').mockReturnValue(Date.parse(x.request.validUntil));
+      });
+      const diagnostic = await promoteCandidate(
+        x.input,
+        { ...x.env },
+        {
+          transport: x.transport,
+          waitForAuthenticatedRead: wait,
+        },
+      ).then(() => 'unexpected success', promotionDiagnostic);
+      expect(attempts).toBe(failure === 'persistent transport' ? 3 : 1);
+      expect(wait.mock.calls).toEqual(
+        failure === 'persistent transport'
+          ? [[1000], [2000]]
+          : failure === 'expired during wait'
+            ? [[1000]]
+            : [],
+      );
+      expect(diagnostic).toContain('checkpoint=pre_publish_checks outcome=not_attempted');
+      const code =
+        failure === 'persistent transport'
+          ? 'promotion_transport_unknown read_check=protection'
+          : failure === 'HTTP refusal'
+            ? 'promotion_read_denied'
+            : 'promotion_authority_expired';
+      expect(diagnostic).toContain('code=' + code);
+      expect(diagnostic).not.toContain('PRIVATE-CANARY');
+      expect(x.state.releases[0].draft).toBe(true);
+      expect(x.state.writes.map((w: any) => w.method)).toEqual(['INTENT']);
+    },
+    30_000,
+  );
+
   test('published rate limited read honors Retry-After within the visibility window', async () => {
     const x = await fixture();
     const fetch = globalThis.fetch;
