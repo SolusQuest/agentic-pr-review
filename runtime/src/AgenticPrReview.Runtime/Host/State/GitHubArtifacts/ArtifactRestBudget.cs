@@ -43,17 +43,24 @@ internal sealed class ArtifactRestOperation : IDisposable
         cancellation.CancelAfter(ArtifactBridgeLimits.LogicalOperationTimeout);
     }
     internal CancellationToken Token => cancellation.Token;
+    internal bool DeadlineObserved { get; private set; }
+    internal void NoteDeadline() => DeadlineObserved = true;
+    internal void ThrowDeadline()
+    {
+        NoteDeadline();
+        throw new OperationCanceledException(Token);
+    }
     internal double LatestStart => started + 90_000;
     internal int RemainingMilliseconds => Math.Max(0, (int)Math.Floor(120_000 - (clock.Milliseconds() - started)));
     internal void Check()
     {
         Token.ThrowIfCancellationRequested();
-        if (clock.Milliseconds() - started >= 120_000) throw new OperationCanceledException(Token);
+        if (clock.Milliseconds() - started >= 120_000) ThrowDeadline();
     }
     internal void CheckStart()
     {
         Check();
-        if (clock.Milliseconds() > LatestStart) throw new OperationCanceledException(Token);
+        if (clock.Milliseconds() > LatestStart) ThrowDeadline();
     }
     public void Dispose() => cancellation.Dispose();
 }
@@ -66,7 +73,7 @@ internal sealed class ArtifactRestBudget(ArtifactRestBudgetPolicy policy, Artifa
     private double? lastDispatch;
     private double? lastMutation;
     private long? observedRemaining;
-    private bool closed;
+    private OpaqueStoreReadFailureDetail? closedReason;
     internal int Requests { get; private set; }
     internal int Primary { get; private set; }
     internal int NotModified { get; private set; }
@@ -78,16 +85,17 @@ internal sealed class ArtifactRestBudget(ArtifactRestBudgetPolicy policy, Artifa
 
     internal void Preflight(int required)
     {
-        if (closed || required < 1) throw new ArtifactTransportException(OpaqueStoreFailure.Io);
-        if (policy.MaximumRequests is { } maximum && Requests + required > maximum) Close("total_exhausted");
+        if (closedReason is { } reason) throw new ArtifactTransportException(OpaqueStoreFailure.Io, reason);
+        if (required < 1) throw new ArtifactTransportException(OpaqueStoreFailure.Io, OpaqueStoreReadFailureDetail.RequestBudget);
+        if (policy.MaximumRequests is { } maximum && Requests + required > maximum) Close("total_exhausted", OpaqueStoreReadFailureDetail.RequestBudget);
         if (policy.MaximumPrimary is { } primary && Primary + required > primary ||
-            observedRemaining is { } remaining && remaining < required + policy.Reserve) Close("primary_exhausted");
+            observedRemaining is { } remaining && remaining < required + policy.Reserve) Close("primary_exhausted", OpaqueStoreReadFailureDetail.RatePrimary);
     }
 
     internal void RequireObservedAllocation(int required)
     {
-        if (closed) throw new ArtifactTransportException(OpaqueStoreFailure.Io);
-        if (observedRemaining is { } remaining && remaining < required + policy.Reserve) Close("primary_exhausted");
+        if (closedReason is { } reason) throw new ArtifactTransportException(OpaqueStoreFailure.Io, reason);
+        if (observedRemaining is { } remaining && remaining < required + policy.Reserve) Close("primary_exhausted", OpaqueStoreReadFailureDetail.RatePrimary);
     }
 
     internal async Task ReserveMutationAsync(int requests, int secondaryPoints, ArtifactRestOperation operation)
@@ -136,18 +144,22 @@ internal sealed class ArtifactRestBudget(ArtifactRestBudgetPolicy policy, Artifa
             ActionHostGitHubRateLimitClassification.Secondary or ActionHostGitHubRateLimitClassification.Combined or
             ActionHostGitHubRateLimitClassification.Invalid)
         {
-            Close(LastClassification switch {
-                ActionHostGitHubRateLimitClassification.Primary => "primary_exhausted",
-                ActionHostGitHubRateLimitClassification.Secondary => "rate_limited",
-                ActionHostGitHubRateLimitClassification.Combined => "primary_and_secondary_rate_limited",
-                _ => "invalid_rate_limit_headers" });
+            var (disposition, reason) = LastClassification switch
+            {
+                ActionHostGitHubRateLimitClassification.Primary => ("primary_exhausted", OpaqueStoreReadFailureDetail.RatePrimary),
+                ActionHostGitHubRateLimitClassification.Secondary => ("rate_limited", OpaqueStoreReadFailureDetail.RateSecondary),
+                ActionHostGitHubRateLimitClassification.Combined => ("primary_and_secondary_rate_limited", OpaqueStoreReadFailureDetail.RateCombined),
+                _ => ("invalid_rate_limit_headers", invalidCanonicalHeader
+                    ? OpaqueStoreReadFailureDetail.RateHeadersInvalid : OpaqueStoreReadFailureDetail.RateResponseInvalid),
+            };
+            Close(disposition, reason);
         }
         // A successful final response stays usable, but its terminal receipt
         // must already reflect exhausted shared allocation. Frozen proof
         // profiles require no further tail requests, only their retained reserve.
-        if (!closed && observedRemaining is { } available && available < Math.Max(1, policy.Reserve))
+        if (closedReason is null && observedRemaining is { } available && available < Math.Max(1, policy.Reserve))
         {
-            closed = true;
+            closedReason = OpaqueStoreReadFailureDetail.RatePrimary;
             Disposition = "primary_exhausted";
         }
     }
@@ -169,7 +181,7 @@ internal sealed class ArtifactRestBudget(ArtifactRestBudgetPolicy policy, Artifa
             var wait = points.Sum(item => item.Points) + requiredPoints > 600 ? points.Peek().At + 60_000 - now : 0;
             if (lastDispatch is { } previous) wait = Math.Max(wait, previous + requiredPoints * 100d - now);
             if (mutative && lastMutation is { } mutation) wait = Math.Max(wait, mutation + 1000 - now);
-            if (now + wait > operation.LatestStart) throw new OperationCanceledException(operation.Token);
+            if (now + wait > operation.LatestStart) operation.ThrowDeadline();
             if (wait <= 0) return;
             await clock.Delay(TimeSpan.FromMilliseconds(wait), operation.Token).ConfigureAwait(false);
         }
@@ -184,10 +196,11 @@ internal sealed class ArtifactRestBudget(ArtifactRestBudgetPolicy policy, Artifa
         else SdkMutationPoints += count;
     }
 
-    private void Close(string disposition)
+    private void Close(string disposition, OpaqueStoreReadFailureDetail reason)
     {
-        closed = true; Disposition = disposition;
-        throw new ArtifactTransportException(OpaqueStoreFailure.Io);
+        closedReason = reason;
+        Disposition = disposition;
+        throw new ArtifactTransportException(OpaqueStoreFailure.Io, reason);
     }
 
     internal string? Receipt(ActionHostLaunchContract launch)

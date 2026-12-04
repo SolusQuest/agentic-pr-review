@@ -1721,7 +1721,8 @@ internal sealed partial class RetainedStateTransactionService
                 lease,
                 attempt.LogicalExpiresAtUnixSeconds,
                 observationTime,
-                cancellationToken)
+                cancellationToken,
+                traceInventoryReads: true)
             .ConfigureAwait(false);
         using var observed = observedResult.Value;
         if (!observedResult.Succeeded ||
@@ -4337,7 +4338,8 @@ internal sealed partial class RetainedStateTransactionService
                 lease,
                 trustedNow,
                 trustedNow,
-                cancellationToken)
+                cancellationToken,
+                traceInventoryReads: true)
             .ConfigureAwait(false);
         using var before = beforeResult.Value;
         if (!beforeResult.Succeeded ||
@@ -4438,7 +4440,8 @@ internal sealed partial class RetainedStateTransactionService
                     trustedNow,
                     trustedNow,
                     CancellationToken.None,
-                    currentCleanup: cleanupMetadata)
+                    currentCleanup: cleanupMetadata,
+                    traceInventoryReads: true)
                 .ConfigureAwait(false);
             using var fresh = freshResult.Value;
             if (!freshResult.Succeeded ||
@@ -4482,7 +4485,8 @@ internal sealed partial class RetainedStateTransactionService
                     trustedNow,
                     trustedNow,
                     CancellationToken.None,
-                    currentCleanup: cleanupMetadata)
+                    currentCleanup: cleanupMetadata,
+                    traceInventoryReads: true)
                 .ConfigureAwait(false);
             using var completed = completedResult.Value;
             if (!completedResult.Succeeded ||

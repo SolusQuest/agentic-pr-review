@@ -62,7 +62,15 @@ internal sealed class GitHubArtifactRestClient : IDisposable
             }
             else
             {
-                if (response.StatusCode != HttpStatusCode.OK) throw new ArtifactTransportException(OpaqueStoreFailure.Io);
+                if (response.StatusCode != HttpStatusCode.OK)
+                    throw new ArtifactTransportException(OpaqueStoreFailure.Io, response.StatusCode switch
+                    {
+                        HttpStatusCode.BadGateway => OpaqueStoreReadFailureDetail.Http502,
+                        HttpStatusCode.ServiceUnavailable => OpaqueStoreReadFailureDetail.Http503,
+                        HttpStatusCode.GatewayTimeout => OpaqueStoreReadFailureDetail.Http504,
+                        HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => OpaqueStoreReadFailureDetail.AuthorizationDenied,
+                        _ => OpaqueStoreReadFailureDetail.Io,
+                    });
                 body = await ReadBoundedAsync(response.Content, ArtifactBridgeLimits.MaximumDocumentBytes, operation.Token).ConfigureAwait(false);
             }
             try
@@ -126,24 +134,32 @@ internal sealed class GitHubArtifactRestClient : IDisposable
         request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
         if (etag is not null) request.Headers.TryAddWithoutValidation("If-None-Match", etag);
         dispatched?.Invoke();
-        var response = await ActionHostGitHubAuthorizationTransport.SendWithConnectionCancellationAsync(
-            api, request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
         try
         {
-            await Budget.ObserveAsync(response, deadline.Token).ConfigureAwait(false);
-            operation.Check();
-            // Complete the body under the same 30-second attempt deadline.
-            if (response.StatusCode == HttpStatusCode.OK)
+            var response = await ActionHostGitHubAuthorizationTransport.SendWithConnectionCancellationAsync(
+                api, request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+            try
             {
-                var body = await ReadBoundedAsync(response.Content, ArtifactBridgeLimits.MaximumDocumentBytes, deadline.Token).ConfigureAwait(false);
-                var replacement = new ByteArrayContent(body);
-                foreach (var header in response.Content.Headers) replacement.Headers.TryAddWithoutValidation(header.Key, header.Value);
-                response.Content.Dispose();
-                response.Content = replacement;
+                await Budget.ObserveAsync(response, deadline.Token).ConfigureAwait(false);
+                operation.Check();
+                // Complete the body under the same 30-second attempt deadline.
+                if (response.StatusCode == HttpStatusCode.OK)
+                {
+                    var body = await ReadBoundedAsync(response.Content, ArtifactBridgeLimits.MaximumDocumentBytes, deadline.Token).ConfigureAwait(false);
+                    var replacement = new ByteArrayContent(body);
+                    foreach (var header in response.Content.Headers) replacement.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                    response.Content.Dispose();
+                    response.Content = replacement;
+                }
+                return response;
             }
-            return response;
+            catch { response.Dispose(); throw; }
         }
-        catch { response.Dispose(); throw; }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !operation.Token.IsCancellationRequested)
+        {
+            operation.NoteDeadline();
+            throw;
+        }
     }
 
     internal static bool SafeArchiveLocation(Uri? uri) => uri is { IsAbsoluteUri: true, Scheme: "https", Port: 443 } &&

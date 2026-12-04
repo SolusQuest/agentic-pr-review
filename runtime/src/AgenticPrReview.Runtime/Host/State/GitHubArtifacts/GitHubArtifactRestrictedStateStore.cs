@@ -37,7 +37,7 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
             var pagesRemaining = 11;
             try
             {
-                var (result, repeats) = await ReadCensusAsync(checkRepeats: true).ConfigureAwait(false);
+                var (result, repeats) = await ReadCensusAsync(checkRepeats: true, request.CleanupBadGatewayRetry).ConfigureAwait(false);
                 if (result is not null) return result;
 
                 // A census with a count discrepancy or compatible duplicate cannot
@@ -75,11 +75,11 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
                 rest.InvalidateLists();
                 operation.CheckStart();
                 Incomplete(pagesRemaining > 0);
-                return ReadCensusAsync(checkRepeats);
+                return ReadCensusAsync(checkRepeats, cleanupRetry: null);
             }
 
             async Task<(OpaqueStoreListResult? Result, Dictionary<string, CensusDescriptor>? Repeats)>
-                ReadCensusAsync(bool checkRepeats)
+                ReadCensusAsync(bool checkRepeats, OpaqueStoreCleanupListRetry? cleanupRetry)
             {
                 rest.Budget.RequireObservedAllocation(pagesRemaining);
                 int? expectedTotal = null;
@@ -87,8 +87,7 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
                 var result = ImmutableArray.CreateBuilder<OpaqueStoreObjectReference>();
                 for (var page = 1; pagesRemaining > 0; page++)
                 {
-                    pagesRemaining--;
-                    using var document = await rest.GetAsync(rest.ListPath(page), operation).ConfigureAwait(false);
+                    using var document = await ReadPageAsync(page, cleanupRetry).ConfigureAwait(false);
                     var root = document.RootElement;
                     var total = root.GetProperty("total_count").GetInt32();
                     var records = root.GetProperty("artifacts");
@@ -132,7 +131,23 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
                 }
                 throw new ArtifactTransportException(OpaqueStoreFailure.Incomplete);
             }
-        }, OpaqueStoreListResult.Fail, cancellationToken);
+
+            async Task<JsonDocument> ReadPageAsync(int page, OpaqueStoreCleanupListRetry? cleanupRetry)
+            {
+                pagesRemaining--;
+                var path = rest.ListPath(page);
+                try { return await rest.GetAsync(path, operation).ConfigureAwait(false); }
+                catch (ArtifactTransportException error) when (error.ReadFailureDetail == OpaqueStoreReadFailureDetail.Http502 &&
+                    pagesRemaining > 0 && cleanupRetry?.TryClaim() == true)
+                {
+                    // The explicit gateway response was closed by GetAsync. Retry the
+                    // same page with its original conditional proof and remaining slot.
+                    // A second failure leaves the existing list cache invalidation intact.
+                    pagesRemaining--;
+                    return await rest.GetAsync(path, operation).ConfigureAwait(false);
+                }
+            }
+        }, OpaqueStoreListResult.Fail, cancellationToken, (result, detail) => result with { ReadFailureDetail = detail });
     }
 
     private readonly record struct CensusDescriptor(
@@ -169,7 +184,7 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
             var record = await ReadRecordAsync(request.Reference, request.MaximumBytes, operation).ConfigureAwait(false);
             try { return new OpaqueStoreMetadataResult(OpaqueStoreFailure.None, record.Metadata); }
             finally { CryptographicOperations.ZeroMemory(record.Bytes); }
-        }, OpaqueStoreMetadataResult.Fail, cancellationToken);
+        }, OpaqueStoreMetadataResult.Fail, cancellationToken, (result, detail) => result with { ReadFailureDetail = detail });
     }
 
     public Task<OpaqueStoreDownloadResult> DownloadAsync(OpaqueStoreDownloadRequest request, CancellationToken cancellationToken)
@@ -187,7 +202,7 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
                 throw new ArtifactTransportException(OpaqueStoreFailure.Conflict);
             }
             return new OpaqueStoreDownloadResult(OpaqueStoreFailure.None, record.Metadata, record.Bytes);
-        }, OpaqueStoreDownloadResult.Fail, cancellationToken);
+        }, OpaqueStoreDownloadResult.Fail, cancellationToken, (result, detail) => result with { ReadFailureDetail = detail });
     }
 
     public Task<OpaqueStoreReadBackResult> ReadBackExactAsync(OpaqueStoreReadBackRequest request, CancellationToken cancellationToken)
@@ -421,7 +436,8 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
         if (platform.Expired || platform.Expiry <= rest.Clock.UnixSeconds()) throw new ArtifactTransportException(OpaqueStoreFailure.Expired);
     }
 
-    private async Task<T> ReadAsync<T>(Func<ArtifactRestOperation, Task<T>> call, Func<OpaqueStoreFailure, T> fail, CancellationToken caller)
+    private async Task<T> ReadAsync<T>(Func<ArtifactRestOperation, Task<T>> call, Func<OpaqueStoreFailure, T> fail, CancellationToken caller,
+        Func<T, OpaqueStoreReadFailureDetail, T>? addReadDetail = null)
     {
         using var operation = new ArtifactRestOperation(caller, rest.Clock);
         var acquired = false;
@@ -440,7 +456,11 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
             return result;
         }
         catch (OperationCanceledException) when (caller.IsCancellationRequested) { throw; }
-        catch (Exception exception) when (TransportFailure(exception)) { return fail(Failure(exception)); }
+        catch (Exception exception) when (TransportFailure(exception))
+        {
+            var result = fail(Failure(exception));
+            return addReadDetail is null ? result : addReadDetail(result, ReadDetail(exception, operation));
+        }
         finally { if (acquired) rest.Lane.Release(); }
     }
 
@@ -459,6 +479,18 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
         IOException => OpaqueStoreFailure.Io,
         _ => OpaqueStoreFailure.Invalid,
     };
+    private static OpaqueStoreReadFailureDetail ReadDetail(Exception exception, ArtifactRestOperation operation) => exception switch
+    {
+        ArtifactTransportException { ReadFailureDetail: not OpaqueStoreReadFailureDetail.None } transport => transport.ReadFailureDetail,
+        ArtifactTransportException { Failure: OpaqueStoreFailure.Invalid } => OpaqueStoreReadFailureDetail.Invalid,
+        ArtifactTransportException => OpaqueStoreReadFailureDetail.None,
+        OperationCanceledException when operation.DeadlineObserved || operation.Token.IsCancellationRequested => OpaqueStoreReadFailureDetail.Timeout,
+        OperationCanceledException => OpaqueStoreReadFailureDetail.Cancelled,
+        HttpRequestException { InnerException: TimeoutException } => OpaqueStoreReadFailureDetail.Timeout,
+        HttpRequestException or IOException => OpaqueStoreReadFailureDetail.Io,
+        _ => OpaqueStoreReadFailureDetail.Invalid,
+    };
+
     private static OpaqueStoreFailure ParseUploadFailure(string failure) => failure switch
     {
         "invalid" => OpaqueStoreFailure.Invalid, "cancelled" => OpaqueStoreFailure.Cancelled,

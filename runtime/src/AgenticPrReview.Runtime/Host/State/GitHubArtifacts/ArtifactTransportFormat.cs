@@ -8,10 +8,12 @@ using AgenticPrReview.Runtime.Host.State.OpaqueStore;
 
 namespace AgenticPrReview.Runtime.Host.State.GitHubArtifacts;
 
-internal sealed class ArtifactTransportException(OpaqueStoreFailure failure)
+internal sealed class ArtifactTransportException(OpaqueStoreFailure failure,
+    OpaqueStoreReadFailureDetail readFailureDetail = OpaqueStoreReadFailureDetail.None)
     : IOException("artifact_transport_refused")
 {
     internal OpaqueStoreFailure Failure { get; } = failure;
+    internal OpaqueStoreReadFailureDetail ReadFailureDetail { get; } = readFailureDetail;
 }
 
 internal sealed record ArtifactTransportEnvelope(

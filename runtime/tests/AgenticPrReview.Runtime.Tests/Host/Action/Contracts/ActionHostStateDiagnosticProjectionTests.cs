@@ -2,6 +2,7 @@ using System.Text;
 using AgenticPrReview.Runtime.ActionHost.Contracts;
 using AgenticPrReview.Runtime.ActionHost.Serialization;
 using AgenticPrReview.Runtime.Host.State;
+using AgenticPrReview.Runtime.Host.State.OpaqueStore;
 using AgenticPrReview.Runtime.Host.State.Transactions;
 
 namespace AgenticPrReview.Runtime.Tests.Host.Action.Contracts;
@@ -112,6 +113,46 @@ public sealed class ActionHostStateDiagnosticProjectionTests
         Assert.EndsWith("Reconciliation diagnostic: stage=AcceptanceExactHead;detail=ExactHeadUnavailable;terminal=Unknown\n", summary, StringComparison.Ordinal);
         Assert.DoesNotContain("State diagnostic:", summary, StringComparison.Ordinal);
         Assert.DoesNotContain("IntentCandidate", summary, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData((int)StateReconciliationStage.RecoveryCleanup, (int)StateReadOperation.List, (int)OpaqueStoreReadFailureDetail.Http502, "List", "Http502")]
+    [InlineData((int)StateReconciliationStage.PublicationResultCleanup, (int)StateReadOperation.Metadata, (int)OpaqueStoreReadFailureDetail.RequestBudget, "Metadata", "RequestBudget")]
+    [InlineData((int)StateReconciliationStage.AcceptanceEvidence, (int)StateReadOperation.Download, (int)OpaqueStoreReadFailureDetail.RatePrimary, "Download", "RatePrimary")]
+    [InlineData((int)StateReconciliationStage.AcceptanceEvidence, (int)StateReadOperation.Download, (int)OpaqueStoreReadFailureDetail.None, "Download", "Io")]
+    [InlineData((int)StateReconciliationStage.AcceptancePrepare, (int)StateReadOperation.List, (int)OpaqueStoreReadFailureDetail.Http502, null, null)]
+    [InlineData((int)StateReconciliationStage.RecoveryCleanup, (int)StateReadOperation.List, 999, null, null)]
+    public void ScopedStateReadIsFrozenWithTheFirstReconciliationStage(
+        int stage, int operation, int detail, string? expectedOperation, string? expectedCause)
+    {
+        var trace = new StateConflictTrace();
+        trace.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationList, StateReconciliationTerminal.Unavailable);
+        trace.NoteStateReadFailure((StateReadOperation)operation, OpaqueStoreFailure.Io, (OpaqueStoreReadFailureDetail)detail);
+        trace.RecordReconciliation((StateReconciliationStage)stage);
+        trace.BeginReconciliationStep();
+        trace.NoteStateReadFailure(StateReadOperation.Metadata, OpaqueStoreFailure.NotFound);
+        trace.RecordReconciliation(StateReconciliationStage.RecoveryCleanup);
+
+        Assert.True(ActionHostJsonCodec.TryWriteCompletion(CreateFailure(ActionHostStatus.OutcomeAmbiguous), out var bytes, trace));
+        var summary = FinalProjectionAssertions.Read(bytes).Summary;
+        var originalLine = $"Reconciliation diagnostic: stage={(StateReconciliationStage)stage};detail=CleanupAuthorizationList;terminal=Unavailable\n";
+        var expected = expectedOperation is null ? originalLine :
+            originalLine + $"State read diagnostic: operation={expectedOperation};cause={expectedCause}\n";
+        Assert.EndsWith(expected, summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CleanupStateConflictRetainsItsOuterStageAndReadCause()
+    {
+        var trace = new StateConflictTrace();
+        trace.NoteStateReadFailure(StateReadOperation.List, OpaqueStoreFailure.Incomplete);
+        trace.Record(StateConflictStage.PublicationResult, StateConflictReason.Conflict,
+            StateReconciliationStage.PublicationResultCleanup);
+        Assert.True(ActionHostJsonCodec.TryWriteCompletion(CreateFailure(ActionHostStatus.StateConflict), out var bytes, trace));
+        var summary = FinalProjectionAssertions.Read(bytes).Summary;
+        Assert.EndsWith("State diagnostic: stage=PublicationResult;reason=Conflict\n" +
+            "State diagnostic substage: PublicationResultCleanup\n" +
+            "State read diagnostic: operation=List;cause=Incomplete\n", summary, StringComparison.Ordinal);
     }
 
     [Fact]

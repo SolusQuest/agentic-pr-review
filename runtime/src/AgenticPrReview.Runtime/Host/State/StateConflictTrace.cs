@@ -1,5 +1,6 @@
 using AgenticPrReview.Runtime.Host.State.Lineage;
 using AgenticPrReview.Runtime.Host.State.Locator;
+using AgenticPrReview.Runtime.Host.State.OpaqueStore;
 using AgenticPrReview.Runtime.Host.State.Restore;
 using AgenticPrReview.Runtime.Host.State.Transactions;
 
@@ -180,12 +181,27 @@ internal enum StateReconciliationDetail
     CleanupAuthorizationLineage,
 }
 
+internal enum StateReadOperation
+{
+    List,
+    Metadata,
+    Download,
+}
+
+internal readonly record struct StateReadFailure(
+    StateReadOperation Operation,
+    OpaqueStoreFailure Failure,
+    OpaqueStoreReadFailureDetail Detail);
+
 // Invocation-scoped observer that retains only typed state outcomes.
 internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
 {
     private readonly object gate = new();
     private (StateConflictStage Stage, StateConflictReason Reason, StateReconciliationStage Substage)? first;
     private (StateReconciliationStage Stage, StateReconciliationDetail Detail, StateReconciliationTerminal? Terminal)? reconciliation;
+    private StateReadFailure? stateReadFailure;
+    private StateReadFailure? firstConflictReadFailure;
+    private StateReadFailure? firstReconciliationReadFailure;
     private StateReconciliationDetail detail;
     private StateReconciliationTerminal? terminal;
 
@@ -213,7 +229,26 @@ internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
         {
             detail = StateReconciliationDetail.NoDetail;
             terminal = null;
+            stateReadFailure = null;
         }
+    }
+
+    internal void BeginStateRead()
+    {
+        lock (gate) stateReadFailure = null;
+    }
+
+    internal void NoteStateReadFailure(
+        StateReadOperation operation,
+        OpaqueStoreFailure failure,
+        OpaqueStoreReadFailureDetail detail = OpaqueStoreReadFailureDetail.None)
+    {
+        lock (gate) stateReadFailure = new(operation, failure, detail);
+    }
+
+    internal StateReadFailure? ReadStateFailure(bool reconciling)
+    {
+        lock (gate) return reconciling ? firstReconciliationReadFailure : firstConflictReadFailure;
     }
 
     internal void NoteReconciliation(StateReconciliationDetail value, StateReconciliationTerminal? outcome = null)
@@ -245,7 +280,12 @@ internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
 
     internal void RecordReconciliation(StateReconciliationStage stage)
     {
-        lock (gate) reconciliation ??= (stage, detail, terminal);
+        lock (gate)
+        {
+            if (reconciliation is not null) return;
+            reconciliation = (stage, detail, terminal);
+            firstReconciliationReadFailure = stateReadFailure;
+        }
     }
 
     internal (StateReconciliationStage Stage, StateReconciliationDetail Detail, StateReconciliationTerminal? Terminal) ReadReconciliation()
@@ -256,7 +296,12 @@ internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
     internal void Record(StateConflictStage stage, StateConflictReason reason,
         StateReconciliationStage substage = StateReconciliationStage.Unclassified)
     {
-        lock (gate) first ??= (stage, reason, substage);
+        lock (gate)
+        {
+            if (first is not null) return;
+            first = (stage, reason, substage);
+            firstConflictReadFailure = stateReadFailure;
+        }
     }
 
     internal (StateConflictStage Stage, StateConflictReason Reason) Read()

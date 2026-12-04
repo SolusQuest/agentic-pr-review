@@ -78,7 +78,9 @@ internal sealed class ScopedStateInventory
         LineageBaseScope scope,
         string baseScopeDigest,
         CancellationToken cancellationToken,
-        StateConflictTrace? cleanupAuthorizationTrace = null)
+        StateConflictTrace? cleanupAuthorizationTrace = null,
+        StateConflictTrace? stateReadTrace = null,
+        OpaqueStoreCleanupListRetry? cleanupAuthorizationRetry = null)
     {
         if (!LineageBaseScopeCodec.TryEncode(scope, out var canonicalScope) ||
             !LineageValidation.IsSha256(baseScopeDigest))
@@ -116,7 +118,10 @@ internal sealed class ScopedStateInventory
                 names.Add(objectClass, name);
                 var listRequest = new OpaqueStoreListRequest(name,
                     LineageFormat.MaximumPhysicalPerClass,
-                    LineageFormat.MaximumEnvelopeBytesForClass(objectClass));
+                    LineageFormat.MaximumEnvelopeBytesForClass(objectClass))
+                {
+                    CleanupBadGatewayRetry = cleanupAuthorizationRetry,
+                };
                 var exactCleanupFamily = objectClass == StateObjectClass.Cleanup &&
                     currentCleanup?.Reference.Name == name;
                 bool MissingCleanup(OpaqueStoreListResult result) =>
@@ -131,6 +136,7 @@ internal sealed class ScopedStateInventory
                     : await store.ListExactAsync(listRequest, cancellationToken).ConfigureAwait(false);
                 if (exactCleanupFamily && MissingCleanup(list))
                 {
+                    stateReadTrace?.NoteStateReadFailure(StateReadOperation.List, OpaqueStoreFailure.NotFound);
                     return ScopedStateInventoryResult.Fail(
                         LineageCodes.Unavailable, StateReconciliationTerminal.TargetAbsent);
                 }
@@ -144,6 +150,7 @@ internal sealed class ScopedStateInventory
                     var terminal = list.CountSkew
                         ? StateReconciliationTerminal.CensusUnstable
                         : StateReconciliationTerminal.Incomplete;
+                    stateReadTrace?.NoteStateReadFailure(StateReadOperation.List, OpaqueStoreFailure.Incomplete, list.ReadFailureDetail);
                     cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationList, terminal);
                     return ScopedStateInventoryResult.Fail(LineageCodes.Conflict, terminal);
                 }
@@ -151,6 +158,9 @@ internal sealed class ScopedStateInventory
                 if (!list.Succeeded ||
                     list.Objects.Any(reference => reference.Name != name))
                 {
+                    stateReadTrace?.NoteStateReadFailure(StateReadOperation.List,
+                        list.Failure == OpaqueStoreFailure.None ? OpaqueStoreFailure.Invalid : list.Failure,
+                        list.ReadFailureDetail);
                     cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationList,
                         CleanupAuthorizationTerminal(list.Failure));
                     return ScopedStateInventoryResult.Fail(
@@ -184,6 +194,7 @@ internal sealed class ScopedStateInventory
                         : await store.ReadMetadataAsync(request, cancellationToken).ConfigureAwait(false);
                     if (exactCleanup && metadata.Succeeded && metadata.Metadata != currentCleanup)
                     {
+                        stateReadTrace?.NoteStateReadFailure(StateReadOperation.Metadata, OpaqueStoreFailure.Conflict);
                         return ScopedStateInventoryResult.Fail(
                             LineageCodes.Conflict, StateReconciliationTerminal.Conflict);
                     }
@@ -191,6 +202,9 @@ internal sealed class ScopedStateInventory
                         metadata.Metadata is null ||
                         metadata.Metadata.Reference != reference)
                     {
+                        stateReadTrace?.NoteStateReadFailure(StateReadOperation.Metadata,
+                            metadata.Failure == OpaqueStoreFailure.None ? OpaqueStoreFailure.Invalid : metadata.Failure,
+                            metadata.ReadFailureDetail);
                         cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationMetadata,
                             CleanupAuthorizationTerminal(metadata.Failure));
                         return ScopedStateInventoryResult.Fail(
@@ -202,6 +216,7 @@ internal sealed class ScopedStateInventory
                     if (metadata.Metadata.Size >
                         LineageFormat.MaximumEnvelopeBytesForClass(objectClass))
                     {
+                        stateReadTrace?.NoteStateReadFailure(StateReadOperation.Metadata, OpaqueStoreFailure.Invalid);
                         cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationMetadata,
                             StateReconciliationTerminal.Invalid);
                         return ScopedStateInventoryResult.Fail(LineageCodes.Unavailable);
@@ -245,6 +260,9 @@ internal sealed class ScopedStateInventory
                         continue;
                     }
 
+                    stateReadTrace?.NoteStateReadFailure(StateReadOperation.Download,
+                        download.Failure == OpaqueStoreFailure.None ? OpaqueStoreFailure.Invalid : download.Failure,
+                        download.ReadFailureDetail);
                     cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationDownload,
                         CleanupAuthorizationTerminal(download.Failure));
                     return ScopedStateInventoryResult.Fail(
