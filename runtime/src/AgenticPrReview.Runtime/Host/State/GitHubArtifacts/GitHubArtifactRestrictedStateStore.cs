@@ -10,7 +10,7 @@ using AgenticPrReview.Runtime.Host.State.OpaqueStore;
 
 namespace AgenticPrReview.Runtime.Host.State.GitHubArtifacts;
 
-internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore, IDisposable
+internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore, IRestrictedStateBatchListStore, IDisposable
 {
     private readonly ActionHostLaunchContract launch;
     private readonly GitHubArtifactRestClient rest;
@@ -28,16 +28,40 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
         staging = new(() => new(stagingRoot ?? ArtifactBridgeStaging.DeriveRoot(launch.ArtifactBridgeEndpoint)));
     }
 
-    public Task<OpaqueStoreListResult> ListExactAsync(OpaqueStoreListRequest request, CancellationToken cancellationToken)
+    // The ordinary runtime can share one census across families. Proof payload
+    // builds retain their separate historical request accounting contract.
+    public bool SupportsExactBatchList => launch.BuildDiscriminator == RuntimeApplication.ActionHostBuildDiscriminator;
+
+    public Task<OpaqueStoreListResult> ListExactAsync(OpaqueStoreListRequest request, CancellationToken cancellationToken) =>
+        OpaqueStoreValidation.IsValid(request)
+            ? ReadExactListsAsync([request], cancellationToken)
+            : Task.FromResult(OpaqueStoreListResult.Fail(OpaqueStoreFailure.Invalid));
+
+    public Task<OpaqueStoreListResult> ListExactBatchAsync(
+        ImmutableArray<OpaqueStoreListRequest> requests, CancellationToken cancellationToken)
     {
-        if (!OpaqueStoreValidation.IsValid(request)) return Task.FromResult(OpaqueStoreListResult.Fail(OpaqueStoreFailure.Invalid));
+        if (!SupportsExactBatchList || requests.IsDefaultOrEmpty || requests.Length > 10 ||
+            !requests.All(OpaqueStoreValidation.IsValid) ||
+            requests.Select(request => request.Name).Distinct().Count() != requests.Length ||
+            requests.Sum(request => request.MaximumObjects) > OpaqueStoreLimits.MaximumObjects ||
+            requests.Any(request => request.CleanupBadGatewayRetry != requests[0].CleanupBadGatewayRetry))
+            return Task.FromResult(OpaqueStoreListResult.Fail(OpaqueStoreFailure.Invalid));
+
+        return ReadExactListsAsync(requests, cancellationToken);
+    }
+
+    private Task<OpaqueStoreListResult> ReadExactListsAsync(
+        ImmutableArray<OpaqueStoreListRequest> requests, CancellationToken cancellationToken)
+    {
+        var families = requests.Select(request =>
+            (Request: request, Prefix: ArtifactTransportFormat.Family(request.Name.Value))).ToArray();
         return ReadAsync(async operation =>
         {
             // Keep every pass within the original page-request allowance.
             var pagesRemaining = 11;
             try
             {
-                var (result, repeats) = await ReadCensusAsync(checkRepeats: true, request.CleanupBadGatewayRetry).ConfigureAwait(false);
+                var (result, repeats) = await ReadCensusAsync(checkRepeats: true, requests[0].CleanupBadGatewayRetry).ConfigureAwait(false);
                 if (result is not null) return result;
 
                 // A census with a count discrepancy or compatible duplicate cannot
@@ -85,6 +109,7 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
                 int? expectedTotal = null;
                 var seen = new Dictionary<string, CensusDescriptor?>(StringComparer.Ordinal);
                 var result = ImmutableArray.CreateBuilder<OpaqueStoreObjectReference>();
+                var counts = new int[families.Length];
                 for (var page = 1; pagesRemaining > 0; page++)
                 {
                     using var document = await ReadPageAsync(page, cleanupRetry).ConfigureAwait(false);
@@ -99,9 +124,7 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
                         var id = Id(item.GetProperty("id"));
                         var name = item.GetProperty("name").GetString();
                         Incomplete(id is not null && !string.IsNullOrEmpty(name));
-                        Incomplete(name != request.Name.Value &&
-                            !(name!.StartsWith(ArtifactTransportFormat.Family(request.Name.Value), StringComparison.Ordinal) &&
-                              !ArtifactTransportFormat.Member(request.Name.Value, name)));
+                        var familyIndex = MatchFamily(name!);
                         if (seen.TryGetValue(id!, out var priorDescriptor))
                         {
                             if (priorDescriptor is not { } known || CompleteCensusDescriptor(item, name!) is not { } current)
@@ -115,9 +138,13 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
                             continue;
                         }
                         seen.Add(id!, CompleteCensusDescriptor(item, name!));
-                        if (ArtifactTransportFormat.Member(request.Name.Value, name))
+                        if (familyIndex >= 0)
+                        {
+                            var request = families[familyIndex].Request;
+                            Incomplete(++counts[familyIndex] <= request.MaximumObjects);
                             result.Add(new(request.Name, new(id!)));
-                        Incomplete(seen.Count <= 1024 && result.Count <= request.MaximumObjects);
+                        }
+                        Incomplete(seen.Count <= 1024);
                     }
                     if (expectedTotal is not null && expectedTotal != total || seen.Count > total)
                         return (null, null);
@@ -130,6 +157,22 @@ internal sealed class GitHubArtifactRestrictedStateStore : IRestrictedStateStore
                     expectedTotal = total;
                 }
                 throw new ArtifactTransportException(OpaqueStoreFailure.Incomplete);
+            }
+
+            int MatchFamily(string name)
+            {
+                var match = -1;
+                for (var index = 0; index < families.Length; index++)
+                {
+                    var (request, prefix) = families[index];
+                    Incomplete(name != request.Name.Value);
+                    if (!name.StartsWith(prefix, StringComparison.Ordinal))
+                        continue;
+
+                    Incomplete(match < 0 && ArtifactTransportFormat.Digest(name[prefix.Length..]));
+                    match = index;
+                }
+                return match;
             }
 
             async Task<JsonDocument> ReadPageAsync(int page, OpaqueStoreCleanupListRetry? cleanupRetry)
