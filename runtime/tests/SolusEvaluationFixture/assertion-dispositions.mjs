@@ -507,7 +507,7 @@ function applyManagedDiagnosticSuccessor(record) {
     [
       'runtime/src/AgenticPrReview.Runtime/Host/Action/Serialization/ActionHostFinalProjection.cs',
       'c12f45bfad66416fa3653f18b8942321abe0d4d1e38cdb401d0b6f35f74d0069',
-      '9b31e116ae6d359c3d9a6f328b5f7b2b92818bdf99d21e173e3f30a75d313503',
+      '5a422b31c86e5fabe232c4ea718f442346269a0be3886110a563785890c082b6',
     ],
     [
       'runtime/src/AgenticPrReview.Runtime/Host/Action/Serialization/ActionHostJsonContext.cs',

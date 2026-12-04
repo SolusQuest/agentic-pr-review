@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using AgenticPrReview.Runtime.ActionHost.Contracts;
 using AgenticPrReview.Runtime.Host.State;
+using AgenticPrReview.Runtime.Host.State.OpaqueStore;
 
 namespace AgenticPrReview.Runtime.ActionHost.Serialization;
 
@@ -56,9 +57,12 @@ internal static partial class ActionHostJsonCodec
         });
         if (completion.FailureDiagnostic is { } diagnostic)
             summary += "Runtime diagnostic: " + diagnostic.Render() + "\n";
+        var projectStateRead = false;
         if (stateConflictTrace is not null && completion.Status == ActionHostStatus.StateConflict)
         {
             var (stage, reason, substage) = stateConflictTrace.ReadWithSubstage();
+            projectStateRead = stage is StateConflictStage.RecoveryCleanup or StateConflictStage.AcceptanceEvidence ||
+                (stage, substage) is (StateConflictStage.PublicationResult, StateReconciliationStage.PublicationResultCleanup);
             summary += "State diagnostic: stage=" + (Enum.GetName(stage) ?? nameof(StateConflictStage.Unclassified)) +
                 ";reason=" + (Enum.GetName(reason) ?? nameof(StateConflictReason.Unknown)) + "\n";
             if (reason == StateConflictReason.Conflict && (stage, substage) is
@@ -104,9 +108,19 @@ internal static partial class ActionHostJsonCodec
         else if (stateConflictTrace is not null && completion.Status == ActionHostStatus.OutcomeAmbiguous)
         {
             var (stage, detail, terminal) = stateConflictTrace.ReadReconciliation();
+            projectStateRead = stage is StateReconciliationStage.RecoveryCleanup or
+                StateReconciliationStage.PublicationResultCleanup or StateReconciliationStage.AcceptanceEvidence;
             summary += "Reconciliation diagnostic: stage=" + (Enum.GetName(stage) ?? nameof(StateReconciliationStage.Unclassified)) +
                 ";detail=" + (Enum.GetName(detail) ?? nameof(StateReconciliationDetail.NoDetail)) +
                 ";terminal=" + (terminal is { } observed ? Enum.GetName(observed) ?? "Unknown" : "Unknown") + "\n";
+        }
+        if (projectStateRead && stateConflictTrace?.ReadStateFailure(
+                completion.Status == ActionHostStatus.OutcomeAmbiguous) is { } read &&
+            Enum.GetName(read.Operation) is { } operation &&
+            (read.Detail == OpaqueStoreReadFailureDetail.None
+                ? Enum.GetName(read.Failure) : Enum.GetName(read.Detail)) is { } cause)
+        {
+            summary += "State read diagnostic: operation=" + operation + ";cause=" + cause + "\n";
         }
         if (Encoding.UTF8.GetByteCount(summary) > 8 * 1024 || summary.Contains("::", StringComparison.Ordinal))
             throw new InvalidOperationException("Invalid completion presentation.");

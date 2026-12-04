@@ -21,6 +21,7 @@ internal sealed partial class RetainedStateTransactionAuthority : IDisposable
     private readonly SolusTransactionSelectionRequest? solusTransaction;
     private readonly AcceptedStateProductionAuthorization production;
     private readonly IRestrictedStateStore store;
+    private readonly OpaqueStoreCleanupListRetry cleanupAuthorizationRetry = new();
     private readonly TimeProvider timeProvider;
     private readonly IStateReconciliationDiagnosticSink? diagnosticSink;
     private readonly AuthorizedStateAccess stateAccess;
@@ -450,8 +451,14 @@ internal sealed partial class RetainedStateTransactionAuthority : IDisposable
         long trustedNowUnixSeconds,
         CancellationToken cancellationToken,
         OpaqueStoreObjectMetadata? currentCleanup = null,
-        bool cleanupAuthorizationRead = false)
+        bool cleanupAuthorizationRead = false,
+        bool traceInventoryReads = false)
     {
+        var stateReadTrace = (cleanupAuthorizationRead || traceInventoryReads) &&
+            diagnosticSink is StateConflictTrace { ObserveCleanupAuthorizationReads: true } trace
+            ? trace
+            : null;
+        stateReadTrace?.BeginStateRead();
         if (!Allows(lease) ||
             !LineageValidation.IsTime(requiredLogicalExpiresAtUnixSeconds) ||
             !LineageValidation.IsTime(trustedNowUnixSeconds) ||
@@ -479,16 +486,14 @@ internal sealed partial class RetainedStateTransactionAuthority : IDisposable
         var request = ResolveRequest(
             access,
             requiredLogicalExpiresAtUnixSeconds);
-        var cleanupAuthorizationTrace = cleanupAuthorizationRead &&
-            diagnosticSink is StateConflictTrace { ObserveCleanupAuthorizationReads: true } trace
-            ? trace
-            : null;
         var observed = await new LineageService(
                 store,
                 new FrozenTimeProvider(trustedNowUnixSeconds, timeProvider),
                 diagnosticSink,
                 currentCleanup)
-            .ObserveReadOnlyAsync(context, request, cancellationToken, cleanupAuthorizationTrace)
+            .ObserveReadOnlyAsync(context, request, cancellationToken,
+                cleanupAuthorizationRead ? stateReadTrace : null, stateReadTrace,
+                cleanupAuthorizationRead ? cleanupAuthorizationRetry : null)
             .ConfigureAwait(false);
         if (!observed.Succeeded || observed.Context is null)
         {

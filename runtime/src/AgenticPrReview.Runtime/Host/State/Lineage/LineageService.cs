@@ -48,7 +48,9 @@ internal sealed class LineageService
         LocatorContext context,
         LineageResolveRequest? request,
         CancellationToken cancellationToken,
-        StateConflictTrace? cleanupAuthorizationTrace = null)
+        StateConflictTrace? cleanupAuthorizationTrace = null,
+        StateConflictTrace? stateReadTrace = null,
+        OpaqueStoreCleanupListRetry? cleanupAuthorizationRetry = null)
     {
         if (context is null ||
             request is null ||
@@ -102,7 +104,9 @@ internal sealed class LineageService
                     request.BaseScope,
                     baseScopeDigest,
                     cancellationToken,
-                    cleanupAuthorizationTrace)
+                    cleanupAuthorizationTrace,
+                    stateReadTrace,
+                    cleanupAuthorizationRetry)
                 .ConfigureAwait(false);
             if (!read.Succeeded)
             {

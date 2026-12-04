@@ -44,6 +44,27 @@ internal static class OpaqueStoreLimits
     internal const int MaximumObjectBytes = OpaqueStoreCapacity.MaximumObjectBytes;
 }
 
+// Closed diagnostics for an individual read result. This never changes the
+// owning operation's outcome or includes response text, headers, or identifiers.
+internal enum OpaqueStoreReadFailureDetail
+{
+    None,
+    Http502,
+    Http503,
+    Http504,
+    RatePrimary,
+    RateSecondary,
+    RateCombined,
+    RateHeadersInvalid,
+    RateResponseInvalid,
+    AuthorizationDenied,
+    RequestBudget,
+    Io,
+    Timeout,
+    Cancelled,
+    Invalid,
+}
+
 internal enum OpaqueStoreFailure
 {
     None,
@@ -105,7 +126,18 @@ internal sealed record OpaqueStoreObjectMetadata(
 internal sealed record OpaqueStoreListRequest(
     OpaqueStoreName Name,
     int MaximumObjects,
-    int MaximumBytes = OpaqueStoreLimits.MaximumObjectBytes);
+    int MaximumBytes = OpaqueStoreLimits.MaximumObjectBytes)
+{
+    // Issued only for a normal cleanup-authorization observation. All of its
+    // class lists share the one grant rather than obtaining one retry apiece.
+    internal OpaqueStoreCleanupListRetry? CleanupBadGatewayRetry { get; init; }
+}
+
+internal sealed class OpaqueStoreCleanupListRetry
+{
+    private int claimed;
+    internal bool TryClaim() => Interlocked.Exchange(ref claimed, 1) == 0;
+}
 
 internal sealed record OpaqueStoreMetadataRequest(
     OpaqueStoreObjectReference Reference,
@@ -133,6 +165,8 @@ internal sealed record OpaqueStoreListResult(
     ImmutableArray<OpaqueStoreObjectReference> Objects,
     bool Complete)
 {
+    internal OpaqueStoreReadFailureDetail ReadFailureDetail { get; init; }
+
     internal bool CountSkew { get; init; }
     internal OpaqueStoreListDuplicateReason? DuplicateReason { get; init; }
 
@@ -154,6 +188,8 @@ internal sealed record OpaqueStoreMetadataResult(
     OpaqueStoreFailure Failure,
     OpaqueStoreObjectMetadata? Metadata)
 {
+    internal OpaqueStoreReadFailureDetail ReadFailureDetail { get; init; }
+
     internal bool Succeeded =>
         Failure == OpaqueStoreFailure.None &&
         OpaqueStoreValidation.IsValid(Metadata);
@@ -168,6 +204,8 @@ internal sealed record OpaqueStoreDownloadResult(
     OpaqueStoreObjectMetadata? Metadata,
     ReadOnlyMemory<byte> EncryptedBytes)
 {
+    internal OpaqueStoreReadFailureDetail ReadFailureDetail { get; init; }
+
     internal bool Succeeded =>
         Failure == OpaqueStoreFailure.None &&
         OpaqueStoreValidation.IsValid(Metadata) &&

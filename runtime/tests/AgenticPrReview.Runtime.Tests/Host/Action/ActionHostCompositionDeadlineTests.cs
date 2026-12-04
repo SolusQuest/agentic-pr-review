@@ -196,6 +196,7 @@ public sealed partial class ActionHostCompositionTests
 
     [Theory]
     [InlineData("list-io")]
+    [InlineData("list-http502")]
     [InlineData("metadata-missing")]
     [InlineData("download-digest-mismatch")]
     [InlineData("list-cancelled")]
@@ -221,6 +222,7 @@ public sealed partial class ActionHostCompositionTests
             var readbacksAtResultUpload = 0;
             var retainedAtResultUpload = store.Objects;
             var authorizationReads = 0;
+            OpaqueStoreCleanupListRetry? cleanupListRetry = null;
             var exactResultDownloads = 0;
             var faults = 0;
             store.AfterUpload = (request, call) =>
@@ -248,6 +250,7 @@ public sealed partial class ActionHostCompositionTests
                 if (request.Name != firstFamily || exactResultDownloads != 1)
                     return null;
                 authorizationReads++;
+                cleanupListRetry = request.CleanupBadGatewayRetry;
                 switch (fault)
                 {
                     case "metadata-missing":
@@ -264,6 +267,10 @@ public sealed partial class ActionHostCompositionTests
                         return fault switch
                         {
                             "list-io" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Io),
+                            "list-http502" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Io) with
+                            {
+                                ReadFailureDetail = OpaqueStoreReadFailureDetail.Http502,
+                            },
                             "list-cancelled" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Cancelled),
                             "list-count-skew" => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete) with { CountSkew = true },
                             _ => OpaqueStoreListResult.Fail(OpaqueStoreFailure.Conflict),
@@ -293,6 +300,7 @@ public sealed partial class ActionHostCompositionTests
                 ? ActionHostStateDisposition.Conflict : ActionHostStateDisposition.NotCommitted,
                 completion.Summary.StateDisposition);
             Assert.Equal(1, authorizationReads);
+            Assert.NotNull(cleanupListRetry);
             Assert.Equal(1, faults);
             Assert.Equal(fault == "download-digest-mismatch" ? 2 : 1, exactResultDownloads);
             Assert.Equal(2, postStickyUploads);
@@ -314,6 +322,12 @@ public sealed partial class ActionHostCompositionTests
         var observed = await RunAsync(trace);
         Assert.Equal(await RunAsync(previousTrace), observed);
         Assert.Equal(await RunAsync(null), observed);
+        if (fault == "list-http502")
+        {
+            Assert.Equal(new StateReadFailure(StateReadOperation.List, OpaqueStoreFailure.Io,
+                OpaqueStoreReadFailureDetail.Http502), trace.ReadStateFailure(reconciling: true));
+            Assert.Null(previousTrace.ReadStateFailure(reconciling: true));
+        }
         if (fault is "list-conflict" or "list-count-skew")
         {
             Assert.Equal(ActionHostStatus.StateConflict, observed.Status);
