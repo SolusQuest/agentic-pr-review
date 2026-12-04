@@ -1086,12 +1086,12 @@ internal sealed class ActionHostComposition
         if (!restored.Succeeded || state is null)
         {
             restoreRequest.ConflictTrace?.RecordCode(StateConflictStage.StateSelection, restored.Code);
-            return Completion(
-                launch,
-                journal.ObserveCancellation(cancellationToken)
-                    ? journal.CancellationStatus
-                    : StateStatus(restored.Code),
-                StateWasAccessed: true);
+            var status = journal.ObserveCancellation(cancellationToken)
+                ? journal.CancellationStatus
+                : StateStatus(restored.Code);
+            if (status == ActionHostStatus.OutcomeAmbiguous)
+                restoreRequest.ConflictTrace?.RecordReconciliation(StateReconciliationStage.StateSetup);
+            return Completion(launch, status, StateWasAccessed: true);
         }
 
         var publicationScope = new R4PublicationScopeV1(

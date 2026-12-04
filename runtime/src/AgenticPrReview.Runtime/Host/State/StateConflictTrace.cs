@@ -146,6 +146,9 @@ internal enum StateReconciliationStage
     IntentRecordDownloadConflict,
     IntentRecordInventoryOverflow,
     IntentRecordMultipleExactMatches,
+    StateSetup,
+    RestoredSelection,
+    RestoredClaim,
 }
 
 internal enum StateReconciliationDetail
@@ -179,6 +182,7 @@ internal enum StateReconciliationDetail
     CleanupAuthorizationDownload,
     CleanupAuthorizationAuthentication,
     CleanupAuthorizationLineage,
+    RestoredClaimPersistence,
 }
 
 internal enum StateReadOperation
@@ -259,6 +263,9 @@ internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
             terminal = outcome;
         }
     }
+
+    internal void NoteRestoredClaimTerminal(StateReconciliationTerminal? outcome) =>
+        NoteReconciliation(StateReconciliationDetail.RestoredClaimPersistence, outcome);
 
     void IStateReconciliationDiagnosticSink.Write(StateReconciliationDiagnostic diagnostic)
         => NoteReconciliationTerminal(diagnostic.Terminal);

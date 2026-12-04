@@ -156,6 +156,21 @@ public sealed class ActionHostStateDiagnosticProjectionTests
     }
 
     [Fact]
+    public void RestoredClaimReportsOnlyItsOwnPersistedTerminal()
+    {
+        var trace = new StateConflictTrace();
+        trace.NoteReconciliation(StateReconciliationDetail.LocatorSelection, StateReconciliationTerminal.Unavailable);
+        trace.BeginReconciliationStep();
+        trace.NoteRestoredClaimTerminal(StateReconciliationTerminal.CensusUnstable);
+        trace.RecordReconciliation(StateReconciliationStage.RestoredClaim);
+
+        Assert.True(ActionHostJsonCodec.TryWriteCompletion(CreateFailure(ActionHostStatus.OutcomeAmbiguous), out var bytes, trace));
+        var summary = FinalProjectionAssertions.Read(bytes).Summary;
+        Assert.EndsWith("Reconciliation diagnostic: stage=RestoredClaim;detail=RestoredClaimPersistence;terminal=CensusUnstable\n",
+            summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void StateTraceDoesNotChangeUnrelatedCompletions()
     {
         var completion = CreateFailure(ActionHostStatus.ProviderFailed);

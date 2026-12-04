@@ -330,6 +330,15 @@ describe('W1 private Host framing', () => {
         'acceptance-exact-head--exact-head-transport--none',
       ],
       [reconciliation('owned-exception--no-detail--none'), 'owned-exception--no-detail--none'],
+      [reconciliation('state-setup--no-detail--none'), 'state-setup--no-detail--none'],
+      [
+        reconciliation('restored-selection--no-detail--none'),
+        'restored-selection--no-detail--none',
+      ],
+      [
+        reconciliation('restored-claim--restored-claim-persistence--census-unstable'),
+        'restored-claim--restored-claim-persistence--census-unstable',
+      ],
       [reconciliation(fixed) + reconciliation(fixed), undefined],
       [reconciliation(fixed) + nativeState, undefined],
       [reconciliation(fixed + ' id=private'), undefined],

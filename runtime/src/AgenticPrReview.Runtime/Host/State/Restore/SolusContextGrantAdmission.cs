@@ -237,10 +237,15 @@ internal sealed class SolusContextSource : IDisposable
                     .UploadAndReconcileAsync(Locator, lineageRequest.Access, lineageRequest.BaseScope,
                         head.BaseScopeDigest, name, encrypted, header, payload,
                         lineageRequest.ProducingRunIdentity, lineageRequest.ProducingRunAttempt,
-                        platformExpiry, cancellationToken).ConfigureAwait(false);
+                        platformExpiry, cancellationToken, reconcileTransientCensus: true).ConfigureAwait(false);
                 try
                 {
-                    if (!persisted.Succeeded || !IsLive || cancellationToken.IsCancellationRequested ||
+                    if (!persisted.Succeeded)
+                    {
+                        (diagnostics as StateConflictTrace)?.NoteRestoredClaimTerminal(persisted.DiagnosticTerminal);
+                        return null;
+                    }
+                    if (!IsLive || cancellationToken.IsCancellationRequested ||
                         clock.GetUtcNow().ToUnixTimeSeconds() >= binding.ExpiresAtUnixSeconds) return null;
                     return new SolusConsumedContext(issuer, Request.Targets, claim,
                         record.Compatibility, record.RestrictedPayload, clock);
