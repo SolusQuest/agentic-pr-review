@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using AgenticPrReview.Runtime.ActionHost.Authorization;
 using AgenticPrReview.Runtime.ActionHost.Contracts;
 using AgenticPrReview.Runtime.ActionHost.GitHub;
@@ -475,8 +476,18 @@ internal sealed class JournaledAcceptedStateProductionDependencies(
 
 internal sealed class JournaledRestrictedStateStore(
     IRestrictedStateStore inner,
-    ActionHostTransactionJournal journal) : IRestrictedStateStore
+    ActionHostTransactionJournal journal) : IRestrictedStateStore, IRestrictedStateBatchListStore
 {
+    public bool SupportsExactBatchList =>
+        inner is IRestrictedStateBatchListStore { SupportsExactBatchList: true };
+
+    public Task<OpaqueStoreListResult> ListExactBatchAsync(
+        ImmutableArray<OpaqueStoreListRequest> requests,
+        CancellationToken cancellationToken) =>
+        inner is IRestrictedStateBatchListStore { SupportsExactBatchList: true } batch
+            ? journal.WithinHorizonAsync(token => batch.ListExactBatchAsync(requests, token), cancellationToken)
+            : Task.FromResult(OpaqueStoreListResult.Fail(OpaqueStoreFailure.Invalid));
+
     public Task<OpaqueStoreListResult> ListExactAsync(
         OpaqueStoreListRequest request,
         CancellationToken cancellationToken) =>

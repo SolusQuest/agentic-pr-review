@@ -101,6 +101,7 @@ internal sealed class ScopedStateInventory
 
             // Phase one is complete exact listing and metadata validation for
             // every class. No epoch/session derivation occurs in this method.
+            var listing = ImmutableDictionary.CreateBuilder<StateObjectClass, OpaqueStoreListRequest>();
             foreach (var objectClass in StateObjectClasses.Scoped)
             {
                 if (!context.TryDeriveOpaqueName(
@@ -116,12 +117,37 @@ internal sealed class ScopedStateInventory
                 }
 
                 names.Add(objectClass, name);
-                var listRequest = new OpaqueStoreListRequest(name,
+                listing.Add(objectClass, new OpaqueStoreListRequest(name,
                     LineageFormat.MaximumPhysicalPerClass,
                     LineageFormat.MaximumEnvelopeBytesForClass(objectClass))
                 {
                     CleanupBadGatewayRetry = cleanupAuthorizationRetry,
-                };
+                });
+            }
+
+            OpaqueStoreListResult? batchResult = null;
+            ILookup<OpaqueStoreName, OpaqueStoreObjectReference>? batchReferences = null;
+            // The current cleanup marker has a separate visibility schedule.
+            // Keep those exact reads on their existing per-family path.
+            if (currentCleanup is null && store is IRestrictedStateBatchListStore { SupportsExactBatchList: true } batch)
+            {
+                batchResult = await batch.ListExactBatchAsync(
+                    StateObjectClasses.Scoped.Select(objectClass => listing[objectClass]).ToImmutableArray(),
+                    cancellationToken).ConfigureAwait(false);
+                if (batchResult.Succeeded)
+                {
+                    var authorizedNames = names.Values.ToHashSet();
+                    if (batchResult.Objects.Any(reference => !authorizedNames.Contains(reference.Name)))
+                        batchResult = OpaqueStoreListResult.Fail(OpaqueStoreFailure.Invalid);
+                    else
+                        batchReferences = batchResult.Objects.ToLookup(reference => reference.Name);
+                }
+            }
+
+            foreach (var objectClass in StateObjectClasses.Scoped)
+            {
+                var listRequest = listing[objectClass];
+                var name = listRequest.Name;
                 var exactCleanupFamily = objectClass == StateObjectClass.Cleanup &&
                     currentCleanup?.Reference.Name == name;
                 bool MissingCleanup(OpaqueStoreListResult result) =>
@@ -129,11 +155,17 @@ internal sealed class ScopedStateInventory
                     result.Objects.Length <= listRequest.MaximumObjects &&
                     result.Objects.All(reference => reference.Name == name) &&
                     !result.Objects.Contains(currentCleanup!.Reference);
-                var list = exactCleanupFamily
-                    ? await ReadCurrentCleanupAsync(token => store.ListExactAsync(listRequest, token),
+                OpaqueStoreListResult list;
+                if (batchReferences is not null)
+                    list = new(OpaqueStoreFailure.None, batchReferences[name].ToImmutableArray(), Complete: true);
+                else if (batchResult is not null)
+                    list = batchResult;
+                else if (exactCleanupFamily)
+                    list = await ReadCurrentCleanupAsync(token => store.ListExactAsync(listRequest, token),
                         result => MissingCleanup(result) ? OpaqueStoreFailure.NotFound : OpaqueStoreFailure.None,
-                        cancellationToken).ConfigureAwait(false)
-                    : await store.ListExactAsync(listRequest, cancellationToken).ConfigureAwait(false);
+                        cancellationToken).ConfigureAwait(false);
+                else
+                    list = await store.ListExactAsync(listRequest, cancellationToken).ConfigureAwait(false);
                 if (exactCleanupFamily && MissingCleanup(list))
                 {
                     stateReadTrace?.NoteStateReadFailure(StateReadOperation.List, OpaqueStoreFailure.NotFound);
@@ -150,7 +182,8 @@ internal sealed class ScopedStateInventory
                     var terminal = list.CountSkew
                         ? StateReconciliationTerminal.CensusUnstable
                         : StateReconciliationTerminal.Incomplete;
-                    stateReadTrace?.NoteStateReadFailure(StateReadOperation.List, OpaqueStoreFailure.Incomplete, list.ReadFailureDetail);
+                    stateReadTrace?.NoteStateReadFailure(StateReadOperation.List, OpaqueStoreFailure.Incomplete,
+                        list.CountSkew ? OpaqueStoreReadFailureDetail.CensusUnstable : list.ReadFailureDetail);
                     cleanupAuthorizationTrace?.NoteReconciliation(StateReconciliationDetail.CleanupAuthorizationList, terminal);
                     return ScopedStateInventoryResult.Fail(LineageCodes.Conflict, terminal);
                 }

@@ -141,18 +141,25 @@ public sealed class ActionHostStateDiagnosticProjectionTests
         Assert.EndsWith(expected, summary, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void CleanupStateConflictRetainsItsOuterStageAndReadCause()
+    [Theory]
+    [InlineData((int)StateConflictStage.PublicationResult, (int)StateReconciliationStage.PublicationResultCleanup,
+        (int)OpaqueStoreReadFailureDetail.None, "Incomplete")]
+    [InlineData((int)StateConflictStage.RecoveryCleanup, (int)StateReconciliationStage.Unclassified,
+        (int)OpaqueStoreReadFailureDetail.CensusUnstable, "CensusUnstable")]
+    public void CleanupStateConflictRetainsItsOuterStageAndReadCause(
+        int stage, int substage, int readDetail, string expectedCause)
     {
         var trace = new StateConflictTrace();
-        trace.NoteStateReadFailure(StateReadOperation.List, OpaqueStoreFailure.Incomplete);
-        trace.Record(StateConflictStage.PublicationResult, StateConflictReason.Conflict,
-            StateReconciliationStage.PublicationResultCleanup);
+        trace.NoteStateReadFailure(StateReadOperation.List, OpaqueStoreFailure.Incomplete,
+            (OpaqueStoreReadFailureDetail)readDetail);
+        trace.Record((StateConflictStage)stage, StateConflictReason.Conflict, (StateReconciliationStage)substage);
         Assert.True(ActionHostJsonCodec.TryWriteCompletion(CreateFailure(ActionHostStatus.StateConflict), out var bytes, trace));
         var summary = FinalProjectionAssertions.Read(bytes).Summary;
-        Assert.EndsWith("State diagnostic: stage=PublicationResult;reason=Conflict\n" +
-            "State diagnostic substage: PublicationResultCleanup\n" +
-            "State read diagnostic: operation=List;cause=Incomplete\n", summary, StringComparison.Ordinal);
+        var projectedSubstage = substage == (int)StateReconciliationStage.Unclassified
+            ? "" : $"State diagnostic substage: {(StateReconciliationStage)substage}\n";
+        Assert.EndsWith($"State diagnostic: stage={(StateConflictStage)stage};reason=Conflict\n" +
+            projectedSubstage +
+            $"State read diagnostic: operation=List;cause={expectedCause}\n", summary, StringComparison.Ordinal);
     }
 
     [Fact]

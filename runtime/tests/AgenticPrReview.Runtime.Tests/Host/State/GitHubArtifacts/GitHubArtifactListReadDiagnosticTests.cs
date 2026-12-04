@@ -1,12 +1,17 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using AgenticPrReview.Runtime.ActionHost;
 using AgenticPrReview.Runtime.ActionHost.Authorization;
 using AgenticPrReview.Runtime.ActionHost.Contracts;
+using AgenticPrReview.Runtime.Host.State;
 using AgenticPrReview.Runtime.Host.State.GitHubArtifacts;
+using AgenticPrReview.Runtime.Host.State.Lineage;
 using AgenticPrReview.Runtime.Host.State.OpaqueStore;
 using AgenticPrReview.Runtime.Tests.Host.Action.Authorization;
+using AgenticPrReview.Runtime.Tests.Host.State.Lineage;
 
 namespace AgenticPrReview.Runtime.Tests.Host.State.GitHubArtifacts;
 
@@ -216,6 +221,256 @@ public sealed class GitHubArtifactListReadDiagnosticTests
         Assert.Equal(new[] { 1 }, transport.Pages);
     }
 
+    [Fact]
+    public async Task ScopedObservationUsesOneAuthenticatedPageForTenFamilies()
+    {
+        using var lease = LineageTestData.Context();
+        var scope = LineageTestData.Scope();
+        Assert.True(LineageBaseScopeCodec.TryDigest(scope, out var scopeDigest));
+        var empty = new Reply(HttpStatusCode.OK, Census(0, 1, 0));
+        var currentTransport = new Transport(empty);
+        var priorTransport = new Transport(Enumerable.Repeat(empty, StateObjectClasses.Scoped.Length).ToArray());
+        using var current = currentTransport.Open(ordinary: true);
+        using var prior = priorTransport.Open();
+        using var journal = new ActionHostTransactionJournal(ActionHostCancellationState.Active);
+        // Exercise the real lifetime wrapper used by the ordinary installed action.
+        var batched = await new ScopedStateInventory(new JournaledRestrictedStateStore(current, journal)).ReadAsync(
+            lease.Context, lease.Access, scope, scopeDigest, default);
+        var individual = await new ScopedStateInventory(new JournaledRestrictedStateStore(prior, journal)).ReadAsync(
+            lease.Context, lease.Access, scope, scopeDigest, default);
+        try
+        {
+            Assert.True(batched.Succeeded, batched.Code);
+            Assert.True(individual.Succeeded, individual.Code);
+            Assert.Equal(10, batched.Snapshot!.Names.Count);
+            Assert.Equal(individual.Snapshot!.Names.OrderBy(pair => pair.Key),
+                batched.Snapshot.Names.OrderBy(pair => pair.Key));
+            Assert.Empty(batched.Snapshot.Authenticated);
+            Assert.Empty(batched.Snapshot.Unknown);
+            Assert.Equal(new[] { 1 }, currentTransport.Pages);
+            Assert.Equal(10, priorTransport.Pages.Count);
+            Assert.Equal(1, current.Rest.Budget.Requests);
+            Assert.Equal(10, prior.Rest.Budget.Requests);
+            Assert.Equal(900d, priorTransport.DispatchAt[^1] - currentTransport.DispatchAt[^1]);
+        }
+        finally
+        {
+            ScopedStateInventory.Clear(batched.Snapshot);
+            ScopedStateInventory.Clear(individual.Snapshot);
+        }
+    }
+
+    [Fact]
+    public async Task BatchReturnsOnlyExactFamiliesAndRequiresTheNextObservationToReadAgain()
+    {
+        var allowed = BatchRequests();
+        var observations = Enumerable.Range(0, allowed.Length)
+            .Select(index => (id: index + 1, family: allowed[index].Name.Value))
+            .Append((id: 91, family: "unrelated")).ToArray();
+        var transport = new Transport(
+            new(HttpStatusCode.OK, MixedCensus(observations), Configure: response => response.Headers.ETag = new("\"old\"")),
+            new(HttpStatusCode.OK, MixedCensus([(99, allowed[^1].Name.Value)])));
+        using var store = transport.Open(ordinary: true);
+        var first = await store.ListExactBatchAsync(allowed, default);
+        var second = await store.ListExactBatchAsync(allowed, default);
+
+        Assert.True(first.Succeeded);
+        Assert.Equal(allowed.Select(request => request.Name), first.Objects.Select(reference => reference.Name));
+        Assert.Equal(Enumerable.Range(1, 10).Select(id => id.ToString(CultureInfo.InvariantCulture)),
+            first.Objects.Select(reference => reference.ObjectId.Value));
+        Assert.True(second.Succeeded);
+        var successor = Assert.Single(second.Objects);
+        Assert.Equal(allowed[^1].Name, successor.Name);
+        Assert.Equal("99", successor.ObjectId.Value);
+        Assert.Equal(new[] { 1, 1 }, transport.Pages);
+        Assert.Equal(new string?[] { null, "\"old\"" }, transport.Etags);
+    }
+
+    [Theory]
+    [InlineData("overflow", "Incomplete")]
+    [InlineData("ambiguous-family", "Incomplete")]
+    [InlineData("duplicate-id", "Duplicate")]
+    public async Task AmbiguousOrOverfullRequestedFamilyCannotSupplyAnyBatchSubset(string fault, string failure)
+    {
+        var requested = BatchRequests();
+        var first = requested[0].Name.Value;
+        var later = requested[^1].Name.Value;
+        var valid = ArtifactTransportFormat.PhysicalName(first, new string('a', 64));
+        var second = fault switch
+        {
+            "ambiguous-family" => ArtifactTransportFormat.Family(later) + "partial",
+            "overflow" => ArtifactTransportFormat.PhysicalName(first, new string('b', 64)),
+            _ => ArtifactTransportFormat.PhysicalName(later, new string('c', 64)),
+        };
+        var transport = new Transport(new Reply(HttpStatusCode.OK, JsonSerializer.Serialize(new
+        {
+            total_count = 2, artifacts = new[] { new { id = 1, name = valid },
+                new { id = fault == "duplicate-id" ? 1 : 2, name = second } },
+        })));
+        using var store = transport.Open(ordinary: true);
+        var result = await store.ListExactBatchAsync(requested, default);
+
+        AssertFailure(result, Enum.Parse<OpaqueStoreFailure>(failure), "None");
+        Assert.Equal(new[] { 1 }, transport.Pages);
+    }
+
+    [Theory]
+    [InlineData(502, "Http502")]
+    [InlineData(503, "Http503")]
+    [InlineData(429, "RateSecondary")]
+    public async Task BatchPreservesFixedFailureAndRateLabels(int status, string detail)
+    {
+        var response = new Reply((HttpStatusCode)status, "{}", Configure: reply =>
+        {
+            if (status == 429) reply.Headers.TryAddWithoutValidation("Retry-After", "1");
+        });
+        var transport = new Transport(response);
+        using var store = transport.Open(ordinary: true);
+        AssertFailure(await store.ListExactBatchAsync(BatchRequests(), default), OpaqueStoreFailure.Io, detail);
+        Assert.Equal(1, store.Rest.Budget.Requests);
+    }
+
+    [Fact]
+    public async Task BatchRetriesOnlyTheOneGrantedGatewayFailure()
+    {
+        var allowed = BatchRequests(new());
+        var transport = new Transport(new(HttpStatusCode.BadGateway),
+            new(HttpStatusCode.OK, MixedCensus([(7, allowed[4].Name.Value)])), new(HttpStatusCode.BadGateway));
+        using var store = transport.Open(ordinary: true);
+        var result = await store.ListExactBatchAsync(allowed, default);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(allowed[4].Name, Assert.Single(result.Objects).Name);
+        AssertFailure(await store.ListExactBatchAsync(allowed, default), OpaqueStoreFailure.Io, "Http502");
+        Assert.Equal(new[] { 1, 1, 1 }, transport.Pages);
+        Assert.Equal(new double[] { 0, 100, 200 }, transport.DispatchAt);
+    }
+
+    [Theory]
+    [InlineData("recover", true, "None", 2)]
+    [InlineData("unstable", false, "CensusUnstable", 2)]
+    [InlineData("hard-shape", false, "None", 1)]
+    public async Task ScopedCleanupObservationDistinguishesCountDriftFromHardIncomplete(
+        string fault, bool succeeds, string failureDetail, int reads)
+    {
+        using var lease = LineageTestData.Context();
+        var scope = LineageTestData.Scope();
+        Assert.True(LineageBaseScopeCodec.TryDigest(scope, out var scopeDigest));
+        var unstable = new Reply(HttpStatusCode.OK, Census(0, 1, 1, "unrelated"),
+            Configure: response => response.Headers.ETag = new("\"discarded\""));
+        var transport = fault switch
+        {
+            "recover" => new Transport(unstable, new(HttpStatusCode.OK, Census(0, 1, 0))),
+            "unstable" => new Transport(unstable, unstable),
+            _ => new Transport(new Reply(HttpStatusCode.OK, Census(1025, 1, 0))),
+        };
+        using var store = transport.Open(ordinary: true);
+        using var journal = new ActionHostTransactionJournal(ActionHostCancellationState.Active);
+        var trace = new StateConflictTrace(observeCleanupAuthorizationReads: true);
+        var result = await new ScopedStateInventory(new JournaledRestrictedStateStore(store, journal)).ReadAsync(
+            lease.Context, lease.Access, scope, scopeDigest, default,
+            cleanupAuthorizationTrace: trace, stateReadTrace: trace, cleanupAuthorizationRetry: new());
+        try
+        {
+            Assert.Equal(succeeds, result.Succeeded);
+            Assert.Equal(reads, store.Rest.Budget.Requests);
+            Assert.All(transport.Etags, Assert.Null);
+            if (succeeds)
+            {
+                Assert.Empty(result.Snapshot!.Authenticated);
+                return;
+            }
+
+            Assert.Null(result.Snapshot);
+            Assert.Equal(LineageCodes.Conflict, result.Code);
+            trace.RecordCode(StateConflictStage.RecoveryCleanup, result.Code);
+            var read = Assert.IsType<StateReadFailure>(trace.ReadStateFailure(reconciling: false));
+            Assert.Equal(StateReadOperation.List, read.Operation);
+            Assert.Equal(OpaqueStoreFailure.Incomplete, read.Failure);
+            Assert.Equal(failureDetail, read.Detail.ToString());
+        }
+        finally
+        {
+            ScopedStateInventory.Clear(result.Snapshot);
+        }
+    }
+
+    [Fact]
+    public async Task ScopeRejectsARepeatedThreePageCountDeficitWithoutUsingAnyRows()
+    {
+        using var lease = LineageTestData.Context();
+        var scope = LineageTestData.Scope();
+        Assert.True(LineageBaseScopeCodec.TryDigest(scope, out var scopeDigest));
+        var replies = new[] { (Start: 1, Count: 100), (Start: 101, Count: 100), (Start: 201, Count: 31) }
+            .Select(page => new Reply(HttpStatusCode.OK, Census(232, page.Start, page.Count, "unrelated"),
+                Configure: response => response.Headers.ETag = new("\"discarded\"")))
+            .ToArray();
+        var transport = new Transport(replies.Concat(replies).ToArray());
+        using var store = transport.Open(ordinary: true);
+        using var journal = new ActionHostTransactionJournal(ActionHostCancellationState.Active);
+        var trace = new StateConflictTrace(observeCleanupAuthorizationReads: true);
+        var result = await new ScopedStateInventory(new JournaledRestrictedStateStore(store, journal)).ReadAsync(
+            lease.Context, lease.Access, scope, scopeDigest, default,
+            cleanupAuthorizationTrace: trace, stateReadTrace: trace, cleanupAuthorizationRetry: new());
+
+        Assert.Equal(LineageCodes.Conflict, result.Code);
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Snapshot);
+        Assert.Equal(StateReconciliationTerminal.CensusUnstable, result.DiagnosticTerminal);
+        trace.RecordCode(StateConflictStage.RecoveryCleanup, result.Code);
+        Assert.Equal(new StateReadFailure(StateReadOperation.List, OpaqueStoreFailure.Incomplete,
+            OpaqueStoreReadFailureDetail.CensusUnstable), trace.ReadStateFailure(reconciling: false));
+        Assert.Equal(new[] { 1, 2, 3, 1, 2, 3 }, transport.Pages);
+        Assert.All(transport.Etags, Assert.Null);
+        Assert.Equal(6, store.Rest.Budget.Requests);
+        Assert.Equal(6, store.Rest.Budget.SecondaryPoints);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ScopeAppliesTheCleanupGrantOnlyIfSuppliedToTheObservation(bool initialAuthorization)
+    {
+        using var lease = LineageTestData.Context();
+        var scope = LineageTestData.Scope();
+        Assert.True(LineageBaseScopeCodec.TryDigest(scope, out var scopeDigest));
+        var transport = new Transport(new(HttpStatusCode.BadGateway), new(HttpStatusCode.OK, Census(0, 1, 0)));
+        using var store = transport.Open(ordinary: true);
+        using var journal = new ActionHostTransactionJournal(ActionHostCancellationState.Active);
+        var trace = new StateConflictTrace(observeCleanupAuthorizationReads: true);
+        var result = await new ScopedStateInventory(new JournaledRestrictedStateStore(store, journal)).ReadAsync(
+            lease.Context, lease.Access, scope, scopeDigest, default,
+            cleanupAuthorizationTrace: initialAuthorization ? trace : null,
+            stateReadTrace: trace, cleanupAuthorizationRetry: initialAuthorization ? new() : null);
+        try
+        {
+            Assert.Equal(initialAuthorization, result.Succeeded);
+            Assert.Equal(initialAuthorization ? 2 : 1, store.Rest.Budget.Requests);
+            Assert.All(transport.Pages, page => Assert.Equal(1, page));
+            if (!initialAuthorization)
+            {
+                Assert.Null(result.Snapshot);
+                Assert.Equal(LineageCodes.Unavailable, result.Code);
+            }
+        }
+        finally
+        {
+            ScopedStateInventory.Clear(result.Snapshot);
+        }
+    }
+
+    private static ImmutableArray<OpaqueStoreListRequest> BatchRequests(OpaqueStoreCleanupListRetry? grant = null) =>
+        Enumerable.Range(1, 10).Select(id => new OpaqueStoreListRequest(new("family-" + id), 1)
+        {
+            CleanupBadGatewayRetry = grant,
+        }).ToImmutableArray();
+
+    private static string MixedCensus((int Id, string Family)[] rows) => JsonSerializer.Serialize(new
+    {
+        total_count = rows.Length,
+        artifacts = rows.Select(row => new { id = row.Id, name = ArtifactTransportFormat.PhysicalName(row.Family, new string('a', 64)) }),
+    });
+
     private static OpaqueStoreListRequest Request(OpaqueStoreCleanupListRetry? grant = null) =>
         new(new("opaque"), 8) { CleanupBadGatewayRetry = grant };
 
@@ -248,9 +503,17 @@ public sealed class GitHubArtifactListReadDiagnosticTests
         internal double? FirstResponseAt { get; init; }
         private double elapsed;
 
-        internal GitHubArtifactRestrictedStateStore Open(ArtifactRestBudgetPolicy? policy = null)
+        internal GitHubArtifactRestrictedStateStore Open(ArtifactRestBudgetPolicy? policy = null, bool ordinary = false)
         {
             var launch = ActionHostAuthorizationScenario.Valid(ActionHostAuthorizationRoute.WorkflowDispatch).Launch;
+            if (ordinary)
+            {
+                Assert.True(ActionHostLaunchContract.TryCreate(launch.Inputs, launch.EventJsonPath, launch.EventJsonSha256,
+                    launch.RepositoryName, launch.RepositoryId, launch.RunId, launch.RunAttempt, launch.WorkflowPath,
+                    launch.WorkflowRef, launch.WorkflowSha, launch.ActionSourceSha, launch.PayloadSha256,
+                    RuntimeApplication.ActionHostBuildDiscriminator, launch.Cancellation, launch.ArtifactBridgeEndpoint, out var exact));
+                launch = exact!;
+            }
             var clock = new ArtifactRestClock
             {
                 Milliseconds = () => elapsed,

@@ -35,6 +35,16 @@ internal interface IRestrictedStateStore
         CancellationToken cancellationToken);
 }
 
+// Optional reference-only census for several exact families in one observation.
+internal interface IRestrictedStateBatchListStore
+{
+    bool SupportsExactBatchList { get; }
+
+    Task<OpaqueStoreListResult> ListExactBatchAsync(
+        ImmutableArray<OpaqueStoreListRequest> requests,
+        CancellationToken cancellationToken);
+}
+
 internal static class OpaqueStoreLimits
 {
     internal const int MaximumNameBytes = 256;
@@ -63,6 +73,7 @@ internal enum OpaqueStoreReadFailureDetail
     Timeout,
     Cancelled,
     Invalid,
+    CensusUnstable,
 }
 
 internal enum OpaqueStoreFailure
