@@ -268,6 +268,74 @@ public sealed partial class ActionHostCompositionTests
         Assert.Equal(writes + 1, world.Publications);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ActualClaimReobservesAnUnstableCensusWithoutRepeatingTheUpload(bool recover)
+    {
+        var world = new CapacityResetWorld();
+        Assert.Equal(ActionHostStateDisposition.Accepted, (await world.RunAsync(0)).Completion.Summary.StateDisposition);
+        var source = await world.RunAsync(1);
+        Assert.Equal(ActionHostStateDisposition.Accepted, source.Completion.Summary.StateDisposition);
+        OpaqueStoreName? claimName = null;
+        ReadAcceptedStateRecords(world.Store, source.Launch, world.Time, (header, _, metadata) =>
+        {
+            if (header.ObjectClass == StateObjectClass.ContextClaim) claimName = metadata.Reference.Name;
+        });
+        Assert.NotNull(claimName);
+
+        var publications = world.Publications;
+        var claimUploads = 0;
+        var uploadsAtClaim = 0;
+        var deletesAtClaim = 0;
+        var delaysAtClaim = 0;
+        var unstableReads = 0;
+        world.Store.FailNextUploadForName = claimName;
+        world.Store.ScheduledUploadFailure = OpaqueStoreFailure.OutcomeUnknown;
+        world.Store.ScheduledUploadMutationState = OpaqueStoreMutationState.OutcomeUnknown;
+        world.Store.AfterUpload = (request, call) =>
+        {
+            if (request.Name != claimName) return;
+            claimUploads++;
+            uploadsAtClaim = call;
+            deletesAtClaim = world.Store.DeleteCalls;
+            delaysAtClaim = world.Time.ScheduledDelays.Count;
+        };
+        world.Store.ListFault = request =>
+        {
+            if (claimUploads == 0 || request.Name != claimName || (recover && unstableReads != 0))
+                return null;
+            unstableReads++;
+            return OpaqueStoreListResult.Fail(OpaqueStoreFailure.Incomplete) with { CountSkew = true };
+        };
+
+        var invocation = await world.RunAsync(2);
+
+        Assert.Equal(1, claimUploads);
+        var run = invocation.Launch.RunId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Single(world.Store.Objects, item =>
+            item.Reference.Name == claimName && item.ProducingRun.Identity == run);
+        Assert.Equal(recover ? 1 : 3, unstableReads);
+        if (recover)
+        {
+            Assert.Equal(ActionHostStateDisposition.Accepted, invocation.Completion.Summary.StateDisposition);
+            Assert.Equal(1, invocation.Provider.Creates);
+            Assert.Equal(publications + 1, world.Publications);
+            Assert.Equal(new[] { TimeSpan.FromSeconds(5) }, world.Time.ScheduledDelays.Skip(delaysAtClaim));
+        }
+        else
+        {
+            Assert.True(invocation.Completion.Accounting.IsCompleteZero);
+            Assert.Null(invocation.Provider.Request);
+            Assert.Equal(0, invocation.Provider.Creates);
+            Assert.Equal(publications, world.Publications);
+            Assert.Equal(uploadsAtClaim, world.Store.UploadCalls);
+            Assert.Equal(deletesAtClaim, world.Store.DeleteCalls);
+            Assert.Equal(new[] { TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10) },
+                world.Time.ScheduledDelays.Skip(delaysAtClaim));
+        }
+    }
+
     [Fact]
     public async Task ActualUncertainClaimWriteRequiresObservationBeforeResetAuthority()
     {

@@ -106,6 +106,8 @@ internal sealed class SolusManagedActionComposition
                                 prepared.CancellationToken, out var claimOperation)) return new(prepared.Journal.CancellationStatus);
                         using (claimOperation!)
                         {
+                            var trace = prepared.RestoreRequest.ConflictTrace;
+                            trace?.BeginReconciliationStep();
                             // Revalidation grants a consumption capability; it
                             // never makes another Fresh/Restored mode decision.
                             var selected = await RestrictedStateService.RestoreAuthorizedArtifactStateAsync(
@@ -115,15 +117,16 @@ internal sealed class SolusManagedActionComposition
                             source = selected.SolusSource;
                             if (selected.Code != AcceptedStateCodes.Ready || source is null)
                             {
-                                prepared.RestoreRequest.ConflictTrace?.RecordCode(StateConflictStage.RestoredSelection, selected.Code);
-                                return new(ClaimFailure(prepared));
+                                trace?.RecordCode(StateConflictStage.RestoredSelection, selected.Code);
+                                return new(ClaimFailure(prepared, StateReconciliationStage.RestoredSelection));
                             }
+                            trace?.BeginReconciliationStep();
                             consumed = await source.PrepareAsync(execution.ExecutionId, Guid.NewGuid(),
                                 prepared.CancellationToken).ConfigureAwait(false);
                             if (consumed is null)
                             {
-                                prepared.RestoreRequest.ConflictTrace?.Record(StateConflictStage.RestoredClaim, StateConflictReason.Conflict);
-                                return new(ClaimFailure(prepared));
+                                trace?.Record(StateConflictStage.RestoredClaim, StateConflictReason.Conflict);
+                                return new(ClaimFailure(prepared, StateReconciliationStage.RestoredClaim));
                             }
                             claimOperation!.Resolve(ActionHostOperationResolution.ResolvedCommitted);
                         }
@@ -249,9 +252,16 @@ internal sealed class SolusManagedActionComposition
         checkpoint.CheckpointId.ToString("N"), checkpoint.LogicalWorkId.ToString("N"),
         checkpoint.RoundId.ToString("N"), checkpoint.ExecutionId.ToString("N"));
 
-    private static ActionHostStatus ClaimFailure(ActionHostPreparedReview prepared) =>
-        prepared.Journal.ObserveCancellation(prepared.CancellationToken) ? prepared.Journal.CancellationStatus :
-        prepared.Journal.HasCurrentRunActivity && prepared.Journal.LatestResolution == ActionHostOperationResolution.Unresolved
-            ? ActionHostStatus.OutcomeAmbiguous : ActionHostStatus.StateConflict;
+    private static ActionHostStatus ClaimFailure(ActionHostPreparedReview prepared, StateReconciliationStage stage)
+    {
+        var status = prepared.Journal.ObserveCancellation(prepared.CancellationToken)
+            ? prepared.Journal.CancellationStatus
+            : prepared.Journal.HasCurrentRunActivity &&
+                prepared.Journal.LatestResolution == ActionHostOperationResolution.Unresolved
+                ? ActionHostStatus.OutcomeAmbiguous : ActionHostStatus.StateConflict;
+        if (status == ActionHostStatus.OutcomeAmbiguous)
+            prepared.RestoreRequest.ConflictTrace?.RecordReconciliation(stage);
+        return status;
+    }
 }
 #endif
