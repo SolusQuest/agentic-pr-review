@@ -241,9 +241,9 @@ internal sealed class StateConflictTrace : IStateReconciliationDiagnosticSink
     internal void NoteStateReadFailure(
         StateReadOperation operation,
         OpaqueStoreFailure failure,
-        OpaqueStoreReadFailureDetail detail = OpaqueStoreReadFailureDetail.None)
+        OpaqueStoreReadFailureDetail readDetail = OpaqueStoreReadFailureDetail.None)
     {
-        lock (gate) stateReadFailure = new(operation, failure, detail);
+        lock (gate) stateReadFailure = new(operation, failure, readDetail);
     }
 
     internal StateReadFailure? ReadStateFailure(bool reconciling)

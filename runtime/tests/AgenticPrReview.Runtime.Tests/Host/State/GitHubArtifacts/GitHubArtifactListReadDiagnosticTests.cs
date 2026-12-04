@@ -57,7 +57,7 @@ public sealed class GitHubArtifactListReadDiagnosticTests
     public async Task EligibleExplicitGatewayResponseClosesBeforePacedSamePageReplay()
     {
         var gatewayContent = new UnreadContent();
-        var transport = new Transport(new Reply(HttpStatusCode.BadGateway, Configure: response => response.Content = gatewayContent),
+        var transport = new Transport(new Reply(HttpStatusCode.BadGateway, Content: gatewayContent),
             new(HttpStatusCode.OK, Census(1, 7, 1), Configure: _ => Assert.True(gatewayContent.Disposed)));
         using var store = transport.Open();
         var result = await store.ListExactAsync(Request(new()), default);
@@ -70,6 +70,21 @@ public sealed class GitHubArtifactListReadDiagnosticTests
         Assert.Equal(new double[] { 0, 100 }, transport.DispatchAt);
         Assert.Equal(2, store.Rest.Budget.Requests);
         Assert.Equal(2, store.Rest.Budget.SecondaryPoints);
+    }
+
+    [Fact]
+    public async Task ResponseSetupFailureClosesUntransferredContent()
+    {
+        var content = new UnreadContent();
+        var transport = new Transport(new Reply(HttpStatusCode.BadGateway,
+            Configure: _ => throw new InvalidOperationException("Synthetic response setup failed."), Content: content));
+        using var store = transport.Open();
+        var result = await store.ListExactAsync(Request(new()), default);
+
+        AssertFailure(result, OpaqueStoreFailure.Invalid, "Invalid");
+        Assert.True(content.Disposed);
+        Assert.Equal(0, content.Reads);
+        Assert.Equal(new[] { 1 }, transport.Pages);
     }
 
     [Fact]
@@ -223,7 +238,7 @@ public sealed class GitHubArtifactListReadDiagnosticTests
     }
 
     private sealed record Reply(HttpStatusCode Status, string Body = "",
-        System.Action<HttpResponseMessage>? Configure = null, Exception? Failure = null);
+        System.Action<HttpResponseMessage>? Configure = null, Exception? Failure = null, HttpContent? Content = null);
 
     private sealed class Transport(params Reply[] replies)
     {
@@ -266,12 +281,18 @@ public sealed class GitHubArtifactListReadDiagnosticTests
             if (Pages.Count == 1 && FirstResponseAt is { } firstResponseAt) elapsed = firstResponseAt;
             if (reply.Failure is { } failure) return Task.FromException<HttpResponseMessage>(failure);
 
-            var response = new HttpResponseMessage(reply.Status)
+            var response = new HttpResponseMessage(reply.Status);
+            try
             {
-                Content = new StringContent(reply.Body, Encoding.UTF8, "application/json"),
-            };
-            reply.Configure?.Invoke(response);
-            return Task.FromResult(response);
+                response.Content = reply.Content ?? new StringContent(reply.Body, Encoding.UTF8, "application/json");
+                reply.Configure?.Invoke(response);
+                return Task.FromResult(response);
+            }
+            catch
+            {
+                response.Dispose();
+                throw;
+            }
         }
 
         private sealed class Handler(Transport transport) : HttpMessageHandler
